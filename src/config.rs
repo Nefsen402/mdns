@@ -650,18 +650,6 @@ impl Config {
                     ("interface", "peerport") => {
                         settings.last_mut().unwrap().peer_port = Some(parse_peer_port(&value, lineno)?);
                     }
-                    ("probe", "probeinterval" | "interval") => {
-                        bail!("line {lineno}: ProbeInterval= is now a setting of [Interface]")
-                    }
-                    ("probe", "refreshbefore") => {
-                        bail!("line {lineno}: RefreshBefore= is now a setting of [Interface]")
-                    }
-                    ("devices", "minimumlifetime") => {
-                        bail!("line {lineno}: MinimumLifetime= is now a setting of [Interface]")
-                    }
-                    ("devices", "maxaddresses") => {
-                        bail!("line {lineno}: MaxAddresses= is now a setting of [Interface]")
-                    }
                     ("advertise", "hostname") => {
                         config.advertise.last_mut().unwrap().name = local_name(&value, lineno)?;
                     }

@@ -698,14 +698,6 @@ fn bad_probe_intervals_are_rejected_with_their_line() {
 }
 
 #[test]
-fn the_probe_settings_are_said_to_be_of_interface_now() {
-    for (setting, key) in [("ProbeInterval=4min", "ProbeInterval="), ("Interval=4min", "ProbeInterval="), ("RefreshBefore=30s", "RefreshBefore=")] {
-        let err = error_of(&format!("[Probe]\n{setting}\n{EXAMPLE}"));
-        assert!(err.contains("line 2") && err.contains(key) && err.contains("[Interface]"), "{setting}: {err}");
-    }
-}
-
-#[test]
 fn each_interface_is_settled_once_with_its_defaults_filled_in() {
     let c = Config::parse(EXAMPLE).unwrap();
     assert_eq!(c.interfaces().iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["br0", "media", "wifi"]);
@@ -844,14 +836,6 @@ fn an_interface_section_names_an_interface_of_a_segment_once() {
     assert!(err("[Interface]\nName=eth9\nMinimumLifetime=1h").contains("not in the Interfaces= of any segment"));
     assert!(err("[Interface]\nName=br0\n[Interface]\nName=br0").contains("two [Interface] sections are named br0"));
     assert!(err("[Interface]\nName=br0\nBogus=1").contains("unknown setting"));
-}
-
-#[test]
-fn the_settings_that_were_a_devices_are_now_an_interfaces() {
-    for key in ["MinimumLifetime=5min", "MaxAddresses=4"] {
-        let err = error_of(&format!("[Devices]\n{key}\n{EXAMPLE}"));
-        assert!(err.contains("line 2") && err.contains("now a setting of [Interface]"), "{err}");
-    }
 }
 
 #[test]
