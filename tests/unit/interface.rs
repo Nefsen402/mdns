@@ -3640,3 +3640,129 @@ fn each_device_is_asked_about_the_names_it_has_and_a_repeated_question_costs_not
     let often = ask(vec![question("x1.local", rtype::A), question("X1.local", rtype::A), question("x1.local", rtype::A)]);
     assert_eq!(once, often);
 }
+
+/// What `refresh` is asked at a time `secs` after `t0`, as the number of
+/// questions sent.
+fn asked_at(seg: &Interface, t0: Instant, secs: f64) -> usize {
+    seg.refresh(t0 + Duration::from_secs_f64(secs), Duration::from_secs(30)).unwrap()
+}
+
+fn refreshes_pending(seg: &Interface) -> usize {
+    seg.pending().into_iter().filter(|p| p.what == "refresh").count()
+}
+
+/// A device is asked at the start of the margin, then again after a quarter of
+/// it, and after each ask the wait doubles.
+#[test]
+fn the_wait_between_questions_doubles() {
+    let (seg, _rx) = wired();
+    seg.set_min_lifetime(Duration::ZERO);
+    let t0 = Instant::now();
+    seg.handle(sa("10.0.1.7"), &announcement(120)).unwrap();
+    // Expires at 120; the margin is 30s, and a quarter of it 7.5s.
+    assert_eq!(asked_at(&seg, t0, 80.0), 0, "not yet");
+    assert!(asked_at(&seg, t0, 91.0) > 0, "at the start of the margin");
+    assert_eq!(asked_at(&seg, t0, 95.0), 0, "not within 7.5s");
+    assert!(asked_at(&seg, t0, 99.0) > 0, "after 7.5s");
+    assert_eq!(asked_at(&seg, t0, 110.0), 0, "the wait is 15s now");
+    assert!(asked_at(&seg, t0, 115.0) > 0, "after 15s");
+}
+
+/// A device that runs out is asked for no more by default.
+#[test]
+fn a_device_that_expired_is_not_asked_for_where_that_is_off() {
+    let (seg, _rx) = wired();
+    seg.set_min_lifetime(Duration::ZERO);
+    let t0 = Instant::now();
+    seg.handle(sa("10.0.1.7"), &announcement(120)).unwrap();
+    assert!(asked_at(&seg, t0, 91.0) > 0);
+    seg.expire(t0 + Duration::from_secs(121));
+    assert!(seg.devices().is_empty());
+    assert_eq!(asked_at(&seg, t0, 200.0), 0);
+    assert_eq!(refreshes_pending(&seg), 0);
+}
+
+/// With RefreshAfterExpiry=, it is asked for after it expired, less and less
+/// often, until the time is up.
+#[test]
+fn a_device_that_expired_is_asked_for_until_the_time_is_up() {
+    let (seg, _rx) = wired();
+    seg.set_min_lifetime(Duration::ZERO);
+    seg.set_refresh_after_expiry(Some(Duration::from_secs(300)));
+    let t0 = Instant::now();
+    seg.handle(sa("10.0.1.7"), &announcement(120)).unwrap();
+    assert!(asked_at(&seg, t0, 91.0) > 0);
+    assert!(asked_at(&seg, t0, 99.0) > 0);
+    assert!(asked_at(&seg, t0, 115.0) > 0);
+
+    // Gone as far as anyone can tell, but asked for.
+    seg.expire(t0 + Duration::from_secs(121));
+    assert!(seg.devices().is_empty());
+    assert_eq!(refreshes_pending(&seg), 1);
+    assert_eq!(asked_at(&seg, t0, 125.0), 0, "the wait was 30s from 115");
+    assert!(asked_at(&seg, t0, 146.0) > 0);
+    assert_eq!(asked_at(&seg, t0, 190.0), 0, "and now 60s");
+    assert!(asked_at(&seg, t0, 207.0) > 0);
+    assert!(asked_at(&seg, t0, 330.0) > 0, "still, 120s on");
+
+    // 300s after it expired, no more.
+    assert_eq!(asked_at(&seg, t0, 421.5), 0);
+    assert_eq!(asked_at(&seg, t0, 1000.0), 0);
+    assert_eq!(refreshes_pending(&seg), 0);
+}
+
+/// A device that said goodbye (TTL 0) is gone, not out of reach: it is not
+/// asked to answer again, before it would have run out or after.
+#[test]
+fn a_device_that_said_goodbye_is_not_asked_for() {
+    let (seg, _rx) = wired();
+    seg.set_min_lifetime(Duration::ZERO);
+    seg.set_refresh_after_expiry(Some(Duration::from_secs(600)));
+    let t0 = Instant::now();
+    seg.handle(sa("10.0.1.7"), &announcement(120)).unwrap();
+    seg.handle(sa("10.0.1.7"), &announcement(0)).unwrap();
+    assert!(seg.devices().is_empty());
+
+    assert_eq!(refreshes_pending(&seg), 0);
+    assert_eq!(asked_at(&seg, t0, 91.0), 0, "not when it would have been due");
+    seg.expire(t0 + Duration::from_secs(121));
+    assert_eq!(asked_at(&seg, t0, 130.0), 0, "nor after it would have run out");
+    assert_eq!(asked_at(&seg, t0, 400.0), 0);
+    assert_eq!(refreshes_pending(&seg), 0);
+    assert_eq!(seg.next_due(), None);
+}
+
+/// One that is being asked for after it ran out stops being asked for when it
+/// says goodbye.
+#[test]
+fn a_goodbye_ends_asking_for_a_device_that_expired() {
+    let (seg, _rx) = wired();
+    seg.set_min_lifetime(Duration::ZERO);
+    seg.set_refresh_after_expiry(Some(Duration::from_secs(600)));
+    let t0 = Instant::now();
+    seg.handle(sa("10.0.1.7"), &announcement(120)).unwrap();
+    assert!(asked_at(&seg, t0, 91.0) > 0);
+    seg.expire(t0 + Duration::from_secs(121));
+    assert_eq!(refreshes_pending(&seg), 1);
+
+    seg.handle(sa("10.0.1.7"), &announcement(0)).unwrap();
+    assert_eq!(refreshes_pending(&seg), 0);
+    assert_eq!(asked_at(&seg, t0, 200.0), 0);
+    assert_eq!(seg.next_due(), None);
+}
+
+/// One that is heard again is asked for no more.
+#[test]
+fn a_device_that_is_heard_again_is_not_asked_for_after_expiry() {
+    let (seg, _rx) = wired();
+    seg.set_min_lifetime(Duration::ZERO);
+    seg.set_refresh_after_expiry(Some(Duration::from_secs(600)));
+    let t0 = Instant::now();
+    seg.handle(sa("10.0.1.7"), &announcement(120)).unwrap();
+    assert!(asked_at(&seg, t0, 91.0) > 0);
+    seg.expire(t0 + Duration::from_secs(121));
+    assert_eq!(seg.state.borrow().tracker.lingering.len(), 1);
+    seg.handle(sa("10.0.1.7"), &announcement(120)).unwrap();
+    assert!(seg.state.borrow().tracker.lingering.is_empty());
+    assert_eq!(seg.devices().len(), 1);
+}

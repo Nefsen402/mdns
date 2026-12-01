@@ -630,14 +630,43 @@ with the default of 30 seconds, is the shortest that is asked the whole margin
 before) is asked a quarter of its life before it ends instead, that is, three
 quarters of the way through: one that lives for 20 seconds is asked at 15, and
 is not asked the moment it is heard, nor over and over.
-A device that does not answer is asked again about every quarter of the margin
-(at least five seconds), until it expires.
+A device that does not answer is asked again after a quarter of the margin
+(at least five seconds), and then after twice that, and four times, and so on,
+doubling each time, until it expires (or, with
+.BR RefreshAfterExpiry= ,
+for longer).
 .IP
 Devices that go to sleep on battery may ignore questions, and what they
 announced runs out as its TTL says: set
 .B MinimumLifetime=
 to keep them listed for longer, at the cost that a device that really vanishes
 stays listed, and announced to the other networks, for up to that long.
+.TP
+.B RefreshAfterExpiry=
+Go on asking a device that has run out to answer again for this long after it did,
+as a time span like
+.BR MinimumLifetime= .
+Default
+.BR 1h ;
+.B 0
+or
+.B off
+turns it off.
+A device can drop off the network for a while at the wrong moment, as when
+its wireless link is interrupted just as its records are about to run out, or an
+access point or switch restarts. It is otherwise forgotten, and not found again
+until it announces itself or the next probe.
+With this, a device that was being asked to answer again
+.RB ( RefreshBefore= )
+and has a hostname is still asked for the same records after it expires, the
+wait between questions doubling each time as before it did, and sent to the
+group (the first question of all, if it comes only now, goes to its address).
+The device is expired all the same (it is no longer shown, nor reflected on
+other networks); if it answers, it is heard as a new device and no longer asked
+for.
+It is not asked for after it said goodbye, nor where
+.B RefreshBefore=
+is off (but for a watch), and not across a restart.
 .TP
 .B Peer=
 Optional.

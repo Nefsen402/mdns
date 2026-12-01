@@ -36,7 +36,7 @@ use crate::tracker::Event;
 use crate::prelude::*;
 
 use crate::table::{hash_name, Id, Multi, Table};
-use crate::tracker::{refresh_gap, Touched, Tracker};
+use crate::tracker::{retry_gap, Touched, Tracker};
 
 /// Re-announce a reflected device at 80% of the shortest TTL it advertises,
 /// on an interface that re-announces what has not changed.
@@ -837,6 +837,9 @@ impl State {
     fn next_due(&self, _now: Instant) -> Option<Instant> {
         let mut next = self.tracker.discovered.next_due();
         let mut see = |at: Instant| next = Some(next.map_or(at, |n| n.min(at)));
+        if let Some(at) = self.tracker.next_linger().filter(|_| !self.link.is_empty()) {
+            see(at);
+        }
         for p in &self.probing {
             see(p.next);
         }
@@ -854,6 +857,9 @@ impl State {
     fn sync_refresh(&mut self) {
         let before = self.refresh_margin().filter(|_| !self.link.is_empty());
         self.tracker.discovered.set_refresh(before, self.active && self.upkeep.before.is_some(), &self.watched);
+        if before.is_none() {
+            self.tracker.lingering.clear();
+        }
     }
 
     /// How long before they run out the devices are asked to answer again:
@@ -881,6 +887,12 @@ impl State {
             }
             if let Some(at) = self.tracker.discovered.refresh_at(e).filter(|_| !self.link.is_empty()) {
                 f("refresh", who, at);
+            }
+        }
+        if !self.link.is_empty() {
+            for l in &self.tracker.lingering {
+                let who = l.device.hostname.as_deref().unwrap_or_default();
+                f("refresh", &who, l.next.min(l.until));
             }
         }
         for p in &self.probing {
@@ -1205,6 +1217,18 @@ impl Interface {
         let mut state = self.state.borrow_mut();
         state.upkeep.before = before;
         state.sync_refresh();
+    }
+
+    /// Go on asking a device that ran out to answer again for this long after
+    /// it did, if it was being asked before, each time after a longer wait;
+    /// `None` (what the interface has until it is set) drops it when it runs out. If it answers, it is
+    /// heard as a new device.
+    pub fn set_refresh_after_expiry(&self, span: Option<Duration>) {
+        let mut state = self.state.borrow_mut();
+        state.tracker.linger = span.unwrap_or(Duration::ZERO);
+        if span.is_none() {
+            state.tracker.lingering.clear();
+        }
     }
 
     /// When [`Interface::upkeep`] next has something to do, or `None` if never;
@@ -1997,11 +2021,11 @@ impl Interface {
     /// many questions were sent.
     pub fn refresh(&self, now: Instant, before: Duration) -> Result<usize> {
         let mut guard = self.state.borrow_mut();
-        let State { tracker: Tracker { discovered, .. }, link, max_packet, .. } = &mut *guard;
+        let State { tracker, link, max_packet, .. } = &mut *guard;
         if link.is_empty() {
             return Ok(0);
         }
-        let gap = refresh_gap(before);
+        let Tracker { discovered, .. } = tracker;
 
         // Due when it, or one of its addresses, is about to run out. Not what
         // has already run out: it is about to be dropped. A margin too long to
@@ -2009,7 +2033,7 @@ impl Interface {
         let (mut asking, mut asked) = (Vec::new(), 0);
         for id in discovered.about_to_run_out(now, before) {
             let entry = discovered.get(id);
-            let recent = entry.refreshed.is_some_and(|t| now.saturating_duration_since(t) < gap);
+            let recent = entry.refreshed.is_some_and(|t| now.saturating_duration_since(t) < retry_gap(before, entry.attempts));
             // Its own time to be asked, which is later than `before` ahead of
             // it for one with a short TTL.
             if !entry.askable() || !discovered.refreshes(entry) || recent || entry.refresh_due(before).is_none_or(|at| at > now) {
@@ -2021,10 +2045,23 @@ impl Interface {
             // what is sent to it instead.
             let retry = entry.refreshed.is_some_and(|t| entry.soonest().checked_sub(entry.lead(before)).is_none_or(|from| t >= from));
             let device = entry.device.snapshot();
-            discovered.edit(id, |entry| entry.refreshed = Some(now));
+            discovered.edit(id, |entry| {
+                entry.refreshed = Some(now);
+                entry.attempts = entry.attempts.saturating_add(1);
+            });
             let direct = direct_address(&device, link).filter(|_| !retry);
             let queries = message::refresh_queries(core::slice::from_ref(&device), *max_packet);
             match direct {
+                Some(addr) if ask_at(link, addr, &queries) => asked += queries.iter().map(|q| q.questions.len()).sum::<usize>(),
+                _ => asking.push(device),
+            }
+        }
+        // What has run out is asked for still, for as long as it is set to be
+        // ([`Interface::set_refresh_after_expiry`]), a little less often each
+        // time.
+        for (device, direct) in tracker.linger_due(now, before) {
+            let queries = message::refresh_queries(core::slice::from_ref(&device), *max_packet);
+            match direct_address(&device, link).filter(|_| direct) {
                 Some(addr) if ask_at(link, addr, &queries) => asked += queries.iter().map(|q| q.questions.len()).sum::<usize>(),
                 _ => asking.push(device),
             }

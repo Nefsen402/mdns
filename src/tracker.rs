@@ -35,6 +35,11 @@ pub struct Tracker {
     pub types: BTreeSet<String>,
     /// The least a device is kept after it was last heard from.
     pub min_lifetime: Duration,
+    /// How long after a device ran out it is still asked to answer again:
+    /// zero is not at all.
+    pub linger: Duration,
+    /// The devices that ran out and are still asked for ([`Tracker::linger`]).
+    pub lingering: Vec<Lingering>,
     /// How many addresses of a family a discovered device is kept with.
     pub max_addrs: usize,
     /// How many devices it remembers, at most.
@@ -55,6 +60,8 @@ impl Default for Tracker {
             discovered: Devices::default(),
             types: BTreeSet::new(),
             min_lifetime: DEFAULT_MIN_LIFETIME,
+            linger: Duration::ZERO,
+            lingering: Vec::new(),
             max_addrs: DEFAULT_MAX_ADDRS,
             max_devices: DEFAULT_MAX_DEVICES,
             max_services: DEFAULT_MAX_SERVICES,
@@ -161,6 +168,7 @@ impl Tracker {
     /// Forget every device, as when the interface is gone: they cannot be
     /// reached through it. They are found again once it is back.
     pub fn forget(&mut self) -> Touched {
+        self.lingering.clear();
         let mut touched = Touched::default();
         let ids: Vec<Id> = self.discovered.ids().collect();
         for &id in &ids {
@@ -196,9 +204,47 @@ impl Tracker {
             touched.unreachable.extend(lost.flatten());
         }
         for id in stale {
-            self.discovered.remove(id);
+            if let Some(entry) = self.discovered.remove(id) {
+                self.linger_on(entry, now);
+            }
         }
         touched
+    }
+
+    /// Go on asking for `entry`, a device that has just run out, for
+    /// [`Tracker::linger`] more, if it was asked to answer again before and
+    /// there is a name to ask for.
+    fn linger_on(&mut self, entry: Entry, now: Instant) {
+        let Some(before) = self.discovered.refresh_margin() else { return };
+        let named = entry.device.borrow().hostname.is_some();
+        if self.linger.is_zero() || !named || !self.discovered.refreshes(&entry) || self.lingering.len() >= self.max_devices {
+            return;
+        }
+        let next = entry.refreshed.and_then(|t| t.checked_add(retry_gap(before, entry.attempts))).unwrap_or(now);
+        let Some(until) = entry.soonest().checked_add(self.linger) else { return };
+        self.lingering.push(Lingering { device: entry.device.snapshot(), until, next, attempts: entry.attempts });
+    }
+
+    /// The devices that ran out that are to be asked to answer again by `now`,
+    /// each with whether to ask it at its address, not the group: only if it
+    /// was not asked at all before it ran out (a device with a short life),
+    /// as the first question is, and the group after. Those that have been asked for long
+    /// enough are dropped.
+    pub fn linger_due(&mut self, now: Instant, before: Duration) -> Vec<(Device, bool)> {
+        self.lingering.retain(|l| l.until > now);
+        let mut due = Vec::new();
+        for l in self.lingering.iter_mut().filter(|l| l.next <= now) {
+            let first = l.attempts == 0;
+            l.attempts = l.attempts.saturating_add(1);
+            l.next = now.checked_add(retry_gap(before, l.attempts)).unwrap_or(l.until);
+            due.push((l.device.clone(), first));
+        }
+        due
+    }
+
+    /// The soonest a device that ran out is asked for, or given up on.
+    pub fn next_linger(&self) -> Option<Instant> {
+        self.lingering.iter().map(|l| l.next.min(l.until)).min()
     }
 
     /// Bring the devices up to date with what `msg`, a packet from `src` at
@@ -228,6 +274,8 @@ impl Tracker {
             goodbyes.into_iter().filter(|r| !still.contains(&r.name.to_ascii_lowercase())).map(|r| r.name.as_str()).collect()
         };
         if !leaving.is_empty() {
+            // One that already ran out and is still asked for is not, now.
+            self.lingering.retain(|l| !leaving.iter().any(|name| l.device.hostname.as_deref().is_some_and(|h| h.eq_ignore_ascii_case(name))));
             let mut gone: Vec<Id> = leaving.iter().filter_map(|name| self.discovered.find_host(name)).collect();
             gone.extend(self.discovered.find_nameless(&src));
             gone.dedup();
@@ -265,6 +313,11 @@ impl Tracker {
         // described when it announced no address at all.
         let mut sender: Option<Id> = None;
         let mut resolved: Vec<(Id, String)> = Vec::new();
+
+        // A device that ran out and is heard again is asked for no more.
+        if !self.lingering.is_empty() {
+            self.lingering.retain(|l| !reports.iter().any(|r| l.device.hostname.as_deref().is_some_and(|h| h.eq_ignore_ascii_case(&r.host))));
+        }
 
         for report in &reports {
             let known = self.discovered.find_host(&report.host);
@@ -315,6 +368,7 @@ impl Tracker {
             entry.renew_addrs(&addrs, &report.ttls, now, floor);
             if entry.soonest() != was {
                 entry.began = now;
+                entry.attempts = 0;
             }
 
             resolved.extend(report.resolved().map(|instance| (id, instance.to_string())));
@@ -360,6 +414,7 @@ impl Tracker {
             }
             if entry.soonest() != was {
                 entry.began = now;
+                entry.attempts = 0;
             }
             entry.device.borrow_mut().learn_records(rest.iter().copied(), max_services);
         }
@@ -522,6 +577,9 @@ pub struct Entry {
     pub began: Instant,
     /// When it was last asked to answer again because it was about to expire.
     pub refreshed: Option<Instant>,
+    /// How many times it was asked to answer again since it was last heard
+    /// from: what the wait before the next ask doubles with ([`retry_gap`]).
+    pub attempts: u32,
     /// When it was last asked on its link-local address, for the kernel to
     /// find its link-layer address ([`NUDGE_GAP`]).
     pub nudged: Option<Instant>,
@@ -532,7 +590,7 @@ impl Entry {
     /// one.
     pub fn new(now: Instant, from: IpAddr, hostname: Option<&str>) -> Entry {
         let device = Shared::new(Device { hostname: hostname.map(String::from), ..Device::default() });
-        Entry { device, from, expires: now, addr_expires: HashMap::new(), began: now, refreshed: None, nudged: None }
+        Entry { device, from, expires: now, addr_expires: HashMap::new(), began: now, refreshed: None, attempts: 0, nudged: None }
     }
 
     /// Its records that answer `q`, each with the time it has left here as
@@ -578,7 +636,7 @@ impl Entry {
         }
         let soonest = self.soonest();
         let at = soonest.checked_sub(self.lead(before)).unwrap_or(Instant::START);
-        let at = match self.refreshed.map(|t| t.checked_add(refresh_gap(before))) {
+        let at = match self.refreshed.map(|t| t.checked_add(retry_gap(before, self.attempts))) {
             Some(Some(again)) => at.max(again),
             Some(None) => return None, // never again
             None => at,
@@ -659,9 +717,27 @@ impl Entry {
     }
 }
 
-/// How long to wait before asking a device again that has not answered.
-pub fn refresh_gap(before: Duration) -> Duration {
-    (before / 4).max(Duration::from_secs(5))
+/// How long to wait before asking a device again that has not answered, after
+/// it was asked `attempts` times: a quarter of `before` (at least five
+/// seconds) after the first, and twice as long after each ask after that, so
+/// that one that is not there is asked less and less, and a brief outage is
+/// asked through at the start, when it is likeliest to be over.
+pub fn retry_gap(before: Duration, attempts: u32) -> Duration {
+    let base = (before / 4).max(Duration::from_secs(5));
+    base.saturating_mul(1 << attempts.saturating_sub(1).min(20))
+}
+
+/// A device that has run out, that is still asked to answer again for a while
+/// in case it is only out of reach: if it answers it is heard like any other.
+#[derive(Debug)]
+pub struct Lingering {
+    /// What it was, for what to ask it.
+    pub device: Device,
+    /// When to stop asking.
+    pub until: Instant,
+    /// When to ask next.
+    pub next: Instant,
+    pub attempts: u32,
 }
 
 // The discovered devices of an interface, each held in one place, and how they
@@ -822,6 +898,12 @@ impl Devices {
     pub fn refresh_at(&self, entry: &Entry) -> Option<Instant> {
         let before = self.refresh?;
         self.refreshes(entry).then(|| entry.refresh_due(before)).flatten()
+    }
+
+    /// How long before they run out the devices are asked to answer again, if
+    /// they are.
+    pub fn refresh_margin(&self) -> Option<Duration> {
+        self.refresh
     }
 
     /// Whether `entry` is asked to answer again before it runs out, if there is

@@ -63,6 +63,9 @@ const MIN_PROBE_INTERVAL: Duration = Duration::from_secs(10);
 /// How long before a device would expire it is asked to answer again.
 pub const DEFAULT_REFRESH_BEFORE: Duration = Duration::from_secs(30);
 
+/// How long after a device expired it is still asked to answer again.
+pub const DEFAULT_REFRESH_AFTER_EXPIRY: Duration = Duration::from_secs(3600);
+
 /// A smaller margin would have devices asked about almost as soon as they
 /// were heard from, which is no use to anyone.
 const MIN_REFRESH_BEFORE: Duration = Duration::from_secs(30);
@@ -308,6 +311,8 @@ struct InterfaceConfig {
     /// `Some(None)` is off.
     refresh_before: Option<Option<Duration>>,
     /// `Some(None)` is off.
+    refresh_after_expiry: Option<Option<Duration>>,
+    /// `Some(None)` is off.
     probe_interval: Option<Option<Duration>>,
     forward: Option<Forward>,
     /// Empty is not set here, and left to the nameless section.
@@ -335,6 +340,10 @@ pub struct Interface {
     /// again: [`DEFAULT_REFRESH_BEFORE`] unless set; `None` leaves that to the
     /// periodic probe.
     pub refresh_before: Option<Duration>,
+    /// How long after a device heard on it ran out to go on asking it to
+    /// answer again, a little less often each time, in case it was only out of
+    /// reach: [`DEFAULT_REFRESH_AFTER_EXPIRY`] unless set; `None` is not at all.
+    pub refresh_after_expiry: Option<Duration>,
     /// How often to probe it for devices: `None` is not by itself, only at
     /// startup, when it comes up, and on request.
     pub probe_interval: Option<Duration>,
@@ -453,6 +462,7 @@ impl Config {
             name: name.to_string(),
             min_lifetime: setting_of(&self.settings, name, DEFAULT_MIN_LIFETIME, |i| i.min_lifetime),
             refresh_before: setting_of(&self.settings, name, Some(DEFAULT_REFRESH_BEFORE), |i| i.refresh_before),
+            refresh_after_expiry: setting_of(&self.settings, name, Some(DEFAULT_REFRESH_AFTER_EXPIRY), |i| i.refresh_after_expiry),
             probe_interval: setting_of(&self.settings, name, None, |i| i.probe_interval).filter(|_| active),
             forward: setting_of(&self.settings, name, Forward::default(), |i| i.forward),
             probe_services: setting_of(&self.settings, name, Vec::new(), |i| Some(i.probe_services.clone()).filter(|kinds| !kinds.is_empty())),
@@ -583,6 +593,10 @@ impl Config {
                     ("interface", "refreshbefore") => {
                         let before = parse_span(&value, lineno, "RefreshBefore", MIN_REFRESH_BEFORE)?;
                         settings.last_mut().unwrap().refresh_before = Some(before);
+                    }
+                    ("interface", "refreshafterexpiry") => {
+                        let span = parse_span(&value, lineno, "RefreshAfterExpiry", Duration::ZERO)?;
+                        settings.last_mut().unwrap().refresh_after_expiry = Some(span);
                     }
                     ("interface", "minimumlifetime") => {
                         settings.last_mut().unwrap().min_lifetime = Some(parse_lifetime(&value, lineno)?);

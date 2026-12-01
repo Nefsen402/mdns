@@ -282,7 +282,7 @@ fn what_the_configuration_takes_as_a_name_is_what_can_be_written() {
 fn man_page_documents_every_key_and_its_example_parses() {
     let man = include_str!("../../man/mdnsd.conf.5");
     for key in [
-        "IPv4=", "IPv6=", "Peer=", "PeerPort=", "Socket=", "MinimumLifetime=", "ProbeInterval=", "ProbeServices=", "RefreshBefore=", "Hostname=", "TTL=",
+        "IPv4=", "IPv6=", "Peer=", "PeerPort=", "Socket=", "MinimumLifetime=", "ProbeInterval=", "ProbeServices=", "RefreshBefore=", "RefreshAfterExpiry=", "Hostname=", "TTL=",
         "ReflectTTL=", "MaxAddresses=", "MaxDevices=", "MaxServices=", "Name=", "Interfaces=", "Untrusted=", "ForwardQuestions=", "NeighbourAddresses=",
         "Reannounce=", "ReflectedWhen=", "ReflectedServices=",
     ] {
@@ -715,6 +715,7 @@ fn each_interface_is_settled_once_with_its_defaults_filled_in() {
             name: "br0".into(),
             min_lifetime: DEFAULT_MIN_LIFETIME,
             refresh_before: Some(DEFAULT_REFRESH_BEFORE),
+            refresh_after_expiry: Some(DEFAULT_REFRESH_AFTER_EXPIRY),
             probe_interval: None,
             forward: Forward::Once,
             probe_services: Vec::new(),
@@ -1013,4 +1014,13 @@ fn what_is_not_a_time_span_is_refused() {
     assert_eq!(parse_timespan("1.2.3s"), Err(TimespanError::Number(".3s".into())));
     assert_eq!(parse_timespan("99999999999999999999999999999999999999999"), Err(TimespanError::TooLong));
     assert_eq!(parse_timespan("999999999999999999999y"), Err(TimespanError::TooLong));
+}
+
+#[test]
+fn refresh_after_expiry_is_an_hour_unless_set() {
+    let after = |extra: &str| Config::parse(&format!("{extra}{EXAMPLE}")).unwrap().interface("br0").refresh_after_expiry;
+    assert_eq!(after(""), Some(Duration::from_secs(3600)));
+    assert_eq!(after("[Interface]\nRefreshAfterExpiry=10min\n"), Some(Duration::from_secs(600)));
+    assert_eq!(after("[Interface]\nRefreshAfterExpiry=off\n"), None);
+    assert_eq!(after("[Interface]\nRefreshAfterExpiry=0\n"), None);
 }

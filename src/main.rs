@@ -246,6 +246,9 @@ fn describe(interface: &config::Interface) {
         ),
         None => eprintln!("{name}: refreshing devices before they expire is off, but for the devices a watch is for ({}s before)", config::DEFAULT_REFRESH_BEFORE.as_secs()),
     }
+    if let Some(span) = interface.refresh_after_expiry {
+        eprintln!("{name}: asking devices that expired to answer again for {}s more, less and less often", span.as_secs());
+    }
     match interface.probe_interval {
         Some(interval) => {
             eprintln!("{name}: probing every {}s", interval.as_secs());
@@ -479,6 +482,7 @@ impl Iface {
         interface.set_max_services(settings.max_services);
         interface.set_reannounce(settings.reannounce);
         interface.set_refresh_before(settings.refresh_before);
+        interface.set_refresh_after_expiry(settings.refresh_after_expiry);
         // The rounds run in the event loop; the interval is between starts.
         interface.set_probe_interval(settings.probe_interval);
         interface.set_probe_types(&settings.probe_services);
