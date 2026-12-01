@@ -609,6 +609,13 @@ a device that sleeps may ignore the group and still answer what is sent to it;
 the questions after it go to the group, and with
 .B multicast
 all do.
+A device that answers a question sent to its own address (a response from that
+address within a quarter of a second of it, so that a slow device is learned more slowly) is learned to: it is asked there, and only
+there, from then on, for as long as it has that address, and not the group.
+A device that has run out is remembered so for as long as it is asked for
+(see
+.BR RefreshAfterExpiry= ),
+and if it answers again, but not once it is dropped for good.
 .IP
 Each address of a device lives for the TTL it was announced with, at least the
 minimum lifetime if there is one, so one the device stops announcing is dropped on its own, and

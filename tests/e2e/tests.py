@@ -1383,6 +1383,174 @@ class Timers(Case):
         self.assertTrue(d.advance_until_exits(ctl))
         ctl.communicate(timeout=10)
 
+    # A device of 120 seconds, asked from 30 seconds before it runs out (at 90) and
+    # then at a wait of 7.5 seconds that doubles, here as the daemon's clock moves.
+
+    def refreshed(self, extra=""):
+        """A daemon with a device of 120 seconds on a link, and what hears the
+        group and the device."""
+        la = self.lab.link("ra", "10.9.1.1/24", "10.9.1.2/24")
+        ha = la.hearer()
+        body = "[Interface]\nRefreshBefore=30s\nMinimumLifetime=0\n" + extra + "[Segment]\nName=s\nInterfaces=ra\n"
+        d = self.lab.daemon(conf(body))
+        dev = la.device("10.9.1.50")
+        dev.multicast(announcement("dev", "10.9.1.50", ttl=120))
+        d.settle()
+        self.assertTrue(d.host("s", "dev.local"), self.logs(d))
+        return d, ha, dev
+
+    def asked_group(self, d, ha, since, when):
+        self.assertTrue(ha.wait(asks("dev.local", A), 5, since=since), f"asked the group {when}\n" + self.logs(d))
+        return ha.count()
+
+    def asked_alone(self, d, dev, since, when):
+        got = dev.hearer.wait(asks("dev.local", A), 5, since=since)
+        self.assertTrue(got, f"asked at its address {when}\n" + self.logs(d))
+        self.assertFalse(got.to_group, when)
+        return dev.hearer.count()
+
+    def not_asked(self, ha, dev, g, u, when):
+        self.assertTrue(ha.none(asks("dev.local", A), since=g), f"not the group {when}")
+        self.assertTrue(dev.hearer.none(asks("dev.local", A), since=u), f"not at its address {when}")
+
+    def test_a_device_that_does_not_answer_is_asked_after_a_wait_that_doubles_and_after_it_ran_out_for_as_long_as_set(self):
+        d, ha, dev = self.refreshed("RefreshAfterExpiry=10min\n")
+        g, u = ha.count(), dev.hearer.count()
+        d.advance(89)
+        self.not_asked(ha, dev, g, u, "at 89")
+        d.advance(2)
+        u = self.asked_alone(d, dev, u, "first, at 91")
+        g = ha.count()
+        d.advance(5)
+        self.not_asked(ha, dev, g, u, "at 96, 7.5 seconds not being up")
+        d.advance(4)
+        g = self.asked_group(d, ha, g, "next, at 100")
+        d.advance(10)
+        self.not_asked(ha, dev, g, u, "at 110: the wait is now 15 seconds")
+        d.advance(6)
+        g = self.asked_group(d, ha, g, "at 116")
+
+        # It runs out at 120, and the next is due at 146: it is not shown, but it is asked for.
+        d.advance(5)
+        self.assertFalse(d.host("s", "dev.local"), "expired")
+        self.not_asked(ha, dev, g, u, "the moment it expired")
+        d.advance(20)
+        self.not_asked(ha, dev, g, u, "at 141")
+        d.advance(6)
+        g = self.asked_group(d, ha, g, "after it expired, at 147")
+        self.assertFalse(d.host("s", "dev.local"), "and still not shown")
+        # The wait doubles: 60 seconds, then 120, then 240.
+        for before, wait_for, to in [(50, 11, 208), (100, 21, 329), (230, 11, 570)]:
+            d.advance(before)
+            self.not_asked(ha, dev, g, u, f"before {to}")
+            d.advance(wait_for)
+            g = self.asked_group(d, ha, g, f"at {to}")
+        # Ten minutes after it expired (at 720), no more.
+        d.advance(200)
+        self.not_asked(ha, dev, g, u, "after the time is up")
+        d.advance(5000)
+        self.not_asked(ha, dev, g, u, "ever after")
+
+    def test_a_device_that_ran_out_is_not_asked_for_with_refreshing_after_expiry_off(self):
+        d, ha, dev = self.refreshed("RefreshAfterExpiry=off\n")
+        d.advance(91)
+        u = self.asked_alone(d, dev, 0, "at 91")
+        d.advance(9)
+        g = self.asked_group(d, ha, 0, "at 100")
+        d.advance(21)
+        self.assertFalse(d.host("s", "dev.local"), "expired")
+        g = ha.count()
+        d.advance(2000)
+        self.not_asked(ha, dev, g, u, "once it expired")
+
+    def test_a_device_that_said_goodbye_is_not_asked_for_before_it_would_have_expired_nor_after(self):
+        d, ha, dev = self.refreshed("RefreshAfterExpiry=10min\n")
+        dev.multicast(announcement("dev", "10.9.1.50", ttl=0))
+        d.settle()
+        self.assertFalse(d.host("s", "dev.local"), "gone")
+        g, u = ha.count(), dev.hearer.count()
+        for to in (91, 130, 400, 3000):
+            d.advance(to - (0 if to == 91 else {130: 91, 400: 130, 3000: 400}[to]))
+            self.not_asked(ha, dev, g, u, f"at {to}")
+
+    def test_a_device_that_said_goodbye_after_it_expired_is_asked_for_no_more(self):
+        d, ha, dev = self.refreshed("RefreshAfterExpiry=10min\n")
+        d.advance(91)
+        u = self.asked_alone(d, dev, 0, "at 91")
+        d.advance(8)
+        g = self.asked_group(d, ha, 0, "at 99")
+        d.advance(16)
+        g = self.asked_group(d, ha, g, "at 115")
+        d.advance(6)
+        self.assertFalse(d.host("s", "dev.local"), "expired, and to be asked for again at 145")
+        dev.multicast(announcement("dev", "10.9.1.50", ttl=0))
+        d.settle()
+        g = ha.count()
+        d.advance(30)
+        self.not_asked(ha, dev, g, u, "at 151, when it would have been")
+        d.advance(3000)
+        self.not_asked(ha, dev, g, u, "ever after")
+
+    def test_a_device_that_is_heard_again_after_it_expired_is_asked_for_no_more_until_it_is_due_again(self):
+        d, ha, dev = self.refreshed("RefreshAfterExpiry=10min\n")
+        d.advance(91)
+        u = self.asked_alone(d, dev, 0, "at 91")
+        d.advance(8)
+        g = self.asked_group(d, ha, 0, "at 99")
+        d.advance(16)
+        g = self.asked_group(d, ha, g, "at 115")
+        d.advance(6)
+        self.assertFalse(d.host("s", "dev.local"))
+        d.advance(26)
+        g = self.asked_group(d, ha, g, "after it expired, at 147")
+        dev.multicast(announcement("dev", "10.9.1.50", ttl=120))
+        d.settle()
+        self.assertTrue(d.host("s", "dev.local"), "back")
+        g, u = ha.count(), dev.hearer.count()
+        d.advance(60)
+        self.not_asked(ha, dev, g, u, "at 207, when it would have been")
+        d.advance(31)
+        self.asked_alone(d, dev, u, "when it is due, at 238")
+
+    def test_a_device_that_answers_what_is_sent_to_it_is_asked_there_and_not_the_group(self):
+        d, ha, dev = self.refreshed("RefreshAfterExpiry=10min\n")
+        d.advance(91)
+        u = self.asked_alone(d, dev, 0, "first, at 91")
+        # It answers (it was heard), and is learned to.
+        dev.multicast(announcement("dev", "10.9.1.50", ttl=120))
+        d.settle()
+        # It lives to 211 and is asked again from 181, and does not answer.
+        g = ha.count()
+        d.advance(91)
+        u = self.asked_alone(d, dev, u, "at 182")
+        d.advance(8)
+        u = self.asked_alone(d, dev, u, "again, at 190: not the group, as a device that has not answered alone would be")
+        d.advance(16)
+        u = self.asked_alone(d, dev, u, "at 206")
+        self.assertTrue(ha.none(asks("dev.local", A), since=g), "the group is not asked")
+        # And after it ran out.
+        d.advance(6)
+        self.assertFalse(d.host("s", "dev.local"), "expired")
+        for to in (242, 342):
+            d.advance(to - (212 if to == 242 else 242))
+            u = self.asked_alone(d, dev, u, f"after it expired, at {to}")
+        self.assertTrue(ha.none(asks("dev.local", A), since=g), "the group is not asked after it, either")
+
+    def test_a_device_that_answers_late_is_not_learned_to_answer_what_is_sent_to_it(self):
+        d, ha, dev = self.refreshed()
+        d.advance(91)
+        u = self.asked_alone(d, dev, 0, "first, at 91")
+        # It answers, but not in the quarter of a second that makes it an answer to that.
+        d.advance(1)
+        dev.multicast(announcement("dev", "10.9.1.50", ttl=120))
+        d.settle()
+        g = ha.count()
+        d.advance(91)
+        u = self.asked_alone(d, dev, u, "at 183, once more first")
+        self.assertTrue(ha.none(asks("dev.local", A), since=g))
+        d.advance(8)
+        self.asked_group(d, ha, g, "and then the group, as it was not learned to")
+
 
 if __name__ == "__main__":
     unittest.main()
