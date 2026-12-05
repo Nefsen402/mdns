@@ -104,8 +104,9 @@ def no_dad(iface):
 # ---------------------------------------------------------------- the daemon's end
 
 def router(conf, daemon):
+    # Asked of the kernel: /sys shows the network namespace it was mounted in.
     for _ in range(400):
-        if os.path.exists("/sys/class/net/mdns-a") and os.path.exists("/sys/class/net/mdns-b"):
+        if all(sh("ip", "link", "show", iface, check=False).returncode == 0 for iface in ("mdns-a", "mdns-b")):
             break
         time.sleep(0.025)
     for iface in ("default", "all"):
