@@ -17,6 +17,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use hashbrown::HashMap;
 
 pub mod rtype {
     pub const A: u16 = 1;
@@ -200,7 +201,10 @@ impl fmt::Display for EncodeError {
 impl core::error::Error for EncodeError {}
 
 impl Message {
-    /// Serialize to wire format. Names are written uncompressed.
+    /// Serialize to wire format. A name, or the end of one, that was written
+    /// before is pointed back to (RFC 1035 section 4.1.4): those of questions
+    /// and records, and of what a PTR or SRV record holds; an NSEC record's is
+    /// written whole, as RFC 4034 has it.
     pub fn encode(&self) -> core::result::Result<Vec<u8>, EncodeError> {
         let h = &self.header;
         let flags = (h.response as u16) << 15
@@ -211,6 +215,7 @@ impl Message {
         let count = |n: usize| u16::try_from(n).map_err(|_| EncodeError::TooLarge);
 
         let mut out = Vec::new();
+        let mut names = Names::default();
         out.extend(h.id.to_be_bytes());
         out.extend(flags.to_be_bytes());
         out.extend(count(self.questions.len())?.to_be_bytes());
@@ -219,12 +224,12 @@ impl Message {
         out.extend(count(self.additionals.len())?.to_be_bytes());
 
         for q in &self.questions {
-            put_name(&mut out, &q.name)?;
+            put_name(&mut out, &mut names, &q.name, true)?;
             out.extend(q.qtype.to_be_bytes());
             out.extend((q.class & 0x7fff | (q.unicast_response as u16) << 15).to_be_bytes());
         }
         for rec in self.records() {
-            put_record(&mut out, rec)?;
+            put_record(&mut out, &mut names, rec)?;
         }
         Ok(out)
     }
@@ -258,21 +263,43 @@ fn name_labels(name: &str) -> core::result::Result<Vec<Vec<u8>>, EncodeError> {
         .collect()
 }
 
-fn put_name(out: &mut Vec<u8>, name: &str) -> core::result::Result<(), EncodeError> {
+/// Where names, and their ends, were written in a message, for the next to
+/// point to: by their bytes, so a name is pointed to only where it was written
+/// in the case it has, not changed to another's.
+#[derive(Default)]
+struct Names(HashMap<Vec<u8>, u16>);
+
+/// The furthest into a message a pointer can point (14 bits).
+const MAX_POINTER: usize = 0x3fff;
+
+/// Write `name`, pointing to an earlier one that it ends like if `compress`,
+/// and make what is written of it known to the names after.
+fn put_name(out: &mut Vec<u8>, names: &mut Names, name: &str, compress: bool) -> core::result::Result<(), EncodeError> {
     let labels = name_labels(name)?;
     if labels.iter().map(|l| l.len() + 1).sum::<usize>() + 1 > 255 {
         return Err(EncodeError::NameTooLong);
     }
-    for l in labels {
-        out.push(l.len() as u8);
-        out.extend(l);
+    // The end of a name from each label on, as it is on the wire.
+    let ends: Vec<Vec<u8>> = (0..labels.len())
+        .map(|from| labels[from..].iter().flat_map(|l| core::iter::once(l.len() as u8).chain(l.iter().copied())).collect())
+        .collect();
+    let pointed = if compress { ends.iter().position(|end| names.0.contains_key(end)) } else { None };
+    for (at, label) in labels.iter().enumerate().take(pointed.unwrap_or(labels.len())) {
+        if out.len() <= MAX_POINTER {
+            names.0.entry(ends[at].clone()).or_insert(out.len() as u16);
+        }
+        out.push(label.len() as u8);
+        out.extend(label);
     }
-    out.push(0);
+    match pointed {
+        Some(at) => out.extend((0xc000 | names.0[&ends[at]]).to_be_bytes()),
+        None => out.push(0),
+    }
     Ok(())
 }
 
-fn put_record(out: &mut Vec<u8>, rec: &Record) -> core::result::Result<(), EncodeError> {
-    put_name(out, &rec.name)?;
+fn put_record(out: &mut Vec<u8>, names: &mut Names, rec: &Record) -> core::result::Result<(), EncodeError> {
+    put_name(out, names, &rec.name, true)?;
     out.extend(rec.rtype().to_be_bytes());
     out.extend((rec.class & 0x7fff | (rec.cache_flush as u16) << 15).to_be_bytes());
     out.extend(rec.ttl.to_be_bytes());
@@ -282,7 +309,7 @@ fn put_record(out: &mut Vec<u8>, rec: &Record) -> core::result::Result<(), Encod
     match &rec.data {
         RData::A(a) => out.extend(a.octets()),
         RData::Aaaa(a) => out.extend(a.octets()),
-        RData::Ptr(name) => put_name(out, name)?,
+        RData::Ptr(name) => put_name(out, names, name, true)?,
         RData::Srv {
             priority,
             weight,
@@ -292,7 +319,7 @@ fn put_record(out: &mut Vec<u8>, rec: &Record) -> core::result::Result<(), Encod
             out.extend(priority.to_be_bytes());
             out.extend(weight.to_be_bytes());
             out.extend(port.to_be_bytes());
-            put_name(out, target)?;
+            put_name(out, names, target, true)?;
         }
         RData::Txt(strings) => {
             // RFC 6763: an empty TXT record is a single zero-length string.
@@ -305,7 +332,7 @@ fn put_record(out: &mut Vec<u8>, rec: &Record) -> core::result::Result<(), Encod
             }
         }
         RData::Nsec { next, types } => {
-            put_name(out, next)?;
+            put_name(out, names, next, false)?;
             let mut blocks: BTreeMap<u8, [u8; 32]> = BTreeMap::new();
             for t in types {
                 let bitmap = blocks.entry((t >> 8) as u8).or_default();

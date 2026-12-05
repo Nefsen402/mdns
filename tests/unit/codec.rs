@@ -407,3 +407,107 @@ fn encode_rejects_bad_names() {
     assert_eq!(with_name(&vec!["x".repeat(60); 5].join(".")).encode(), Err(EncodeError::NameTooLong));
     assert!(with_name("fine.local.").encode().is_ok());
 }
+
+fn record(name: &str, data: RData) -> Record {
+    Record { name: name.into(), class: 1, cache_flush: false, ttl: 120, data }
+}
+
+fn response(answers: Vec<Record>) -> Message {
+    Message {
+        header: Header { id: 0, response: true, opcode: 0, authoritative: true, truncated: false, rcode: 0 },
+        questions: vec![],
+        answers,
+        authorities: vec![],
+        additionals: vec![],
+    }
+}
+
+/// What a device announces: three records of an instance and a host.
+fn device(i: usize) -> Vec<Record> {
+    let (host, instance) = (format!("h{i}.local"), format!("Dev{i}._http._tcp.local"));
+    vec![
+        record(&instance, RData::Srv { priority: 0, weight: 0, port: 80, target: host.clone() }),
+        record(&instance, RData::Txt(vec![b"ty=x".to_vec()])),
+        record(&host, RData::A(Ipv4Addr::new(10, 0, 1, 10))),
+    ]
+}
+
+/// Names that a message has before are not written again: the end of a name
+/// is a pointer to where it was, and the message says the same as without.
+#[test]
+fn a_name_written_before_is_pointed_to() {
+    let msg = response(device(105));
+    let bytes = msg.encode().unwrap();
+    assert_eq!(Message::parse(&bytes).unwrap(), msg);
+
+    // The instance once, whole, and then by a pointer for the TXT record; the host
+    // once, by the end that the instance has, and then by a pointer for the A record.
+    let whole = labels(&["Dev105", "_http", "_tcp", "local"]);
+    assert_eq!(bytes.windows(whole.len()).filter(|w| *w == whole).count(), 1);
+    let host = labels(&["h105", "local"]);
+    assert_eq!(bytes.windows(host.len()).filter(|w| *w == host).count(), 0, "the host is `h105` and a pointer to `local`");
+    // 12 + SRV (25 + 10 + 6 + 5 + 2) + TXT (2 + 10 + 5) + A (2 + 10 + 4)
+    assert_eq!(bytes.len(), 12 + (25 + 10 + 6 + 5 + 2) + (2 + 10 + 5) + (2 + 10 + 4));
+}
+
+#[test]
+fn names_of_questions_and_of_what_a_ptr_record_holds_are_pointed_to() {
+    let mut msg = response(vec![record("_http._tcp.local", RData::Ptr("Dev1._http._tcp.local".into()))]);
+    msg.questions = vec![Question { name: "_http._tcp.local".into(), qtype: rtype::PTR, class: 1, unicast_response: false }];
+    let bytes = msg.encode().unwrap();
+    assert_eq!(Message::parse(&bytes).unwrap(), msg);
+    let service = labels(&["_http", "_tcp", "local"]);
+    assert_eq!(bytes.windows(service.len()).filter(|w| *w == service).count(), 1, "the question has it, and nothing else does");
+    // 12 + question (18 + 4) + record (2 + 10 + 'Dev1' and a pointer, 7)
+    assert_eq!(bytes.len(), 12 + (18 + 4) + (2 + 10 + 7));
+}
+
+/// A name is not written as another is: one that is the same but for its case
+/// is whole, as it is written.
+#[test]
+fn a_name_that_is_the_same_but_for_its_case_is_written_as_it_is() {
+    let msg = response(vec![
+        record("Printer.local", RData::A(Ipv4Addr::new(10, 0, 1, 1))),
+        record("printer.LOCAL", RData::A(Ipv4Addr::new(10, 0, 1, 2))),
+    ]);
+    let bytes = msg.encode().unwrap();
+    let parsed = Message::parse(&bytes).unwrap();
+    assert_eq!(parsed, msg);
+    assert_eq!(parsed.answers[1].name, "printer.LOCAL");
+}
+
+/// What an NSEC record names is whole, which a pointer is not allowed for.
+#[test]
+fn the_name_of_an_nsec_record_is_not_a_pointer() {
+    let msg = response(vec![
+        record("tv.local", RData::A(Ipv4Addr::new(10, 0, 1, 7))),
+        record("tv.local", RData::Nsec { next: "tv.local".into(), types: vec![1] }),
+    ]);
+    let bytes = msg.encode().unwrap();
+    assert_eq!(Message::parse(&bytes).unwrap(), msg);
+    let whole = labels(&["tv", "local"]);
+    assert_eq!(bytes.windows(whole.len()).filter(|w| *w == whole).count(), 2, "its owner has it, and it is its own");
+}
+
+/// A pointer is 14 bits: names written past that are whole, and what is
+/// before it is still pointed to.
+#[test]
+fn names_past_what_a_pointer_reaches_are_written_whole() {
+    let mut answers = Vec::new();
+    for i in 0..400 {
+        answers.extend(device(i));
+    }
+    let msg = response(answers);
+    let bytes = msg.encode().unwrap();
+    assert!(bytes.len() > 0x4000, "{} bytes, to be past a pointer's reach", bytes.len());
+    assert_eq!(Message::parse(&bytes).unwrap(), msg);
+}
+
+/// What a device announces is 81 bytes, where it was 119 with its names whole.
+#[test]
+fn a_device_is_less_than_with_its_names_written_whole() {
+    // SRV (25 + 10 + 18), TXT (25 + 10 + 5) and A (12 + 10 + 4), apart from the header.
+    let whole = (25 + 10 + 18) + (25 + 10 + 5) + (12 + 10 + 4);
+    let now = response(device(105)).encode().unwrap().len() - 12;
+    assert_eq!((whole, now), (119, 81));
+}
