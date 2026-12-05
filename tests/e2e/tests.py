@@ -1181,6 +1181,31 @@ class Neighbours(Case):
         self.assertEqual(tv["addresses"], ["10.9.1.50", "fd00:9::50"])
 
 
+class SleepyRadio:
+    """A device that ignores the group while it sleeps, and is woken by a
+    question sent to its own address, which it answers, and then sleeps again.
+    The network is bad: the first question sent to it is lost. It knows nothing
+    of the daemon, only what it hears."""
+
+    def __init__(self, device, host, ttl=120):
+        self.device, self.host, self.ttl = device, host, ttl
+        self.heard = device.hearer.count()
+        self.lost = 0
+        self.woken = []
+
+    def listen(self, at):
+        """Take what came to its address since last, at `at` seconds."""
+        for h in self.device.hearer.matching(asks(f"{self.host}.local", A), since=self.heard):
+            if h.to_group:
+                continue
+            if not self.lost:
+                self.lost += 1
+                continue
+            self.woken.append(at)
+            self.device.multicast(announcement(self.host, self.device.addr, ttl=self.ttl))
+        self.heard = self.device.hearer.count()
+
+
 class Timers(Case):
     """What happens as time passes, which the daemon's clock is moved forward
     for."""
@@ -1519,6 +1544,34 @@ class Timers(Case):
         self.not_asked(ha, dev, g, u, "at 207, when it would have been")
         d.advance(31)
         self.asked_alone(d, dev, u, "when it is due, at 238")
+
+    def test_a_device_that_ignores_the_group_until_it_is_asked_at_its_address_is_kept_though_the_first_is_lost(self):
+        d, ha, dev = self.refreshed("RefreshAfterExpiry=off\n")
+        radio = SleepyRadio(dev, "dev")
+        for at in range(1, 601):
+            d.advance(1)
+            radio.listen(at)
+            d.settle()
+            self.assertTrue(d.host("s", "dev.local"), f"gone at {at}\n" + self.logs(d))
+        self.assertEqual(radio.lost, 1, "the first question to its address was lost")
+        self.assertLess(radio.woken[0], 120, "woken before it ran out")
+        self.assertGreaterEqual(len(radio.woken), 4, "and kept so")
+
+    def test_a_device_that_comes_back_after_it_ran_out_at_another_address_is_found_by_the_group(self):
+        d, ha, dev = self.refreshed("RefreshAfterExpiry=10min\n")
+        d.advance(125)
+        self.assertFalse(d.host("s", "dev.local"), "expired")
+        moved = dev.link.device("10.9.1.51")
+        seen = ha.count()
+        for at in range(1, 600):
+            if ha.seen(asks("dev.local", A), since=seen):
+                break
+            d.advance(1)
+        else:
+            self.fail("the group was never asked\n" + self.logs(d))
+        moved.multicast(announcement("dev", "10.9.1.51"))
+        d.settle()
+        self.assertEqual([x["addresses"] for x in d.host("s", "dev.local")], [["10.9.1.51"]], d.devices("s"))
 
 
 if __name__ == "__main__":
