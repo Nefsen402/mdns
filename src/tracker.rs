@@ -27,14 +27,6 @@ pub const MAX_TYPES: usize = 256;
 /// kernel looks up its link-layer address, it is not asked so again.
 const NUDGE_GAP: Duration = Duration::from_secs(60);
 
-/// How soon after a device was asked at its own address a response from that
-/// address is taken to answer it. A device answers a question sent to it
-/// from port 5353 to the group as well, so how it came cannot say: that it
-/// came from the address asked, and soon, does. Short, so that what is taken
-/// for an answer is one: a device that is slower is not learned from that
-/// time, and one fast answer is all it takes.
-pub const DIRECT_REPLY_WINDOW: Duration = Duration::from_millis(250);
-
 /// What is known of the devices heard on an interface.
 pub struct Tracker {
     pub discovered: Devices,
@@ -230,39 +222,23 @@ impl Tracker {
         }
         let next = entry.refreshed.and_then(|t| t.checked_add(retry_gap(before, entry.attempts))).unwrap_or(now);
         let Some(until) = entry.soonest().checked_add(self.linger) else { return };
-        self.lingering.push(Lingering {
-            device: entry.device.snapshot(),
-            until,
-            next,
-            attempts: entry.attempts,
-            unicast: entry.unicast,
-            asked_direct: entry.asked_direct,
-        });
+        self.lingering.push(Lingering { device: entry.device.snapshot(), until, next, attempts: entry.attempts });
     }
 
     /// The devices that ran out that are to be asked to answer again by `now`,
-    /// each with whether it is the first time it is asked at all (a device
-    /// with a short life was not before it ran out), and the address it was
-    /// learned to answer alone, if it was. Those that have been asked for long
-    /// enough are dropped.
-    pub fn linger_due(&mut self, now: Instant, before: Duration) -> Vec<(Device, bool, Option<IpAddr>)> {
+    /// each with whether to ask it at its address, not the group: every other
+    /// time, as the live ones are. Those that have been asked for long enough
+    /// are dropped.
+    pub fn linger_due(&mut self, now: Instant, before: Duration) -> Vec<(Device, bool)> {
         self.lingering.retain(|l| l.until > now);
         let mut due = Vec::new();
         for l in self.lingering.iter_mut().filter(|l| l.next <= now) {
-            let first = l.attempts == 0;
+            let direct = l.attempts % 2 == 0;
             l.attempts = l.attempts.saturating_add(1);
             l.next = now.checked_add(retry_gap(before, l.attempts)).unwrap_or(l.until);
-            due.push((l.device.clone(), first, l.unicast));
+            due.push((l.device.clone(), direct));
         }
         due
-    }
-
-    /// Note that the lingering device `host` was just asked at an address alone
-    /// (`direct`), or by the group (`None`), for its answer to be learned from.
-    pub fn linger_asked(&mut self, host: &str, direct: Option<(Instant, IpAddr)>) {
-        for l in self.lingering.iter_mut().filter(|l| l.device.hostname.as_deref().is_some_and(|h| h.eq_ignore_ascii_case(host))) {
-            l.asked_direct = direct;
-        }
     }
 
     /// The soonest a device that ran out is asked for, or given up on.
@@ -337,21 +313,9 @@ impl Tracker {
         let mut sender: Option<Id> = None;
         let mut resolved: Vec<(Id, String)> = Vec::new();
 
-        // A device that ran out and is heard again is asked for no more, and
-        // is still known by how it answers.
-        let mut revived: Vec<(String, IpAddr)> = Vec::new();
+        // A device that ran out and is heard again is asked for no more.
         if !self.lingering.is_empty() {
-            self.lingering.retain(|l| {
-                let Some(host) = l.device.hostname.as_deref() else { return true };
-                if !reports.iter().any(|r| host.eq_ignore_ascii_case(&r.host)) {
-                    return true;
-                }
-                let answered = l.asked_direct.filter(|&(at, addr)| addr == src && now.saturating_duration_since(at) <= DIRECT_REPLY_WINDOW);
-                if let Some(addr) = l.unicast.or(answered.map(|(_, addr)| addr)) {
-                    revived.push((host.to_ascii_lowercase(), addr));
-                }
-                false
-            });
+            self.lingering.retain(|l| !reports.iter().any(|r| l.device.hostname.as_deref().is_some_and(|h| h.eq_ignore_ascii_case(&r.host))));
         }
 
         for report in &reports {
@@ -392,10 +356,6 @@ impl Tracker {
                 }
             };
             let entry = self.discovered.get_mut(id);
-            entry.heard_from(src, now);
-            if let Some((_, addr)) = revived.iter().find(|(host, _)| host.eq_ignore_ascii_case(&report.host)) {
-                entry.unicast = Some(*addr);
-            }
             if let Some(earlier) = earlier {
                 entry.absorb(earlier, max_services);
             }
@@ -442,7 +402,6 @@ impl Tracker {
                 }
             };
             let entry = self.discovered.get_mut(id);
-            entry.heard_from(src, now);
             let was = entry.soonest();
             let ttl = rest.iter().map(|r| r.ttl).max().unwrap_or(0);
             let ttl = Duration::from_secs(ttl as u64);
@@ -620,12 +579,6 @@ pub struct Entry {
     /// How many times it was asked to answer again since it was last heard
     /// from: what the wait before the next ask doubles with ([`retry_gap`]).
     pub attempts: u32,
-    /// The address it answered when asked there, alone: it is asked there, and
-    /// there only, from then on, for as long as it has that address.
-    pub unicast: Option<IpAddr>,
-    /// When it was last asked at an address alone, and which, for its answer to
-    /// be learned from; none if it was last asked by the group.
-    pub asked_direct: Option<(Instant, IpAddr)>,
     /// When it was last asked on its link-local address, for the kernel to
     /// find its link-layer address ([`NUDGE_GAP`]).
     pub nudged: Option<Instant>,
@@ -636,7 +589,7 @@ impl Entry {
     /// one.
     pub fn new(now: Instant, from: IpAddr, hostname: Option<&str>) -> Entry {
         let device = Shared::new(Device { hostname: hostname.map(String::from), ..Device::default() });
-        Entry { device, from, expires: now, addr_expires: HashMap::new(), began: now, refreshed: None, attempts: 0, unicast: None, asked_direct: None, nudged: None }
+        Entry { device, from, expires: now, addr_expires: HashMap::new(), began: now, refreshed: None, attempts: 0, nudged: None }
     }
 
     /// Its records that answer `q`, each with the time it has left here as
@@ -657,18 +610,6 @@ impl Entry {
         }
         records.retain(|r| r.ttl > 0);
         records
-    }
-
-    /// Take a packet from `src` at `now` for what it may be: the answer to
-    /// being asked there, if it was, and soon enough ([`DIRECT_REPLY_WINDOW`]),
-    /// which makes it a device that answers that way.
-    pub fn heard_from(&mut self, src: IpAddr, now: Instant) {
-        if let Some((at, addr)) = self.asked_direct.filter(|&(_, addr)| addr == src) {
-            self.asked_direct = None;
-            if now.saturating_duration_since(at) <= DIRECT_REPLY_WINDOW {
-                self.unicast = Some(addr);
-            }
-        }
     }
 
     /// The soonest it, or one of its addresses, runs out.
@@ -796,10 +737,6 @@ pub struct Lingering {
     /// When to ask next.
     pub next: Instant,
     pub attempts: u32,
-    /// As of [`Entry`]: what it was learned to answer, and what it was last
-    /// asked at.
-    pub unicast: Option<IpAddr>,
-    pub asked_direct: Option<(Instant, IpAddr)>,
 }
 
 // The discovered devices of an interface, each held in one place, and how they

@@ -606,16 +606,10 @@ Where the family of its address is
 .BR on ,
 the first question is sent to the device's own address, not to the group, as
 a device that sleeps may ignore the group and still answer what is sent to it;
-the questions after it go to the group, and with
+the next goes to the group, and so on, one then the other, for as long as it is
+asked, and with
 .B multicast
-all do.
-A device that answers a question sent to its own address (a response from that
-address within a quarter of a second of it, so that a slow device is learned more slowly) is learned to: it is asked there, and only
-there, from then on, for as long as it has that address, and not the group.
-A device that has run out is remembered so for as long as it is asked for
-(see
-.BR RefreshAfterExpiry= ),
-and if it answers again, but not once it is dropped for good.
+all go to the group.
 .IP
 Each address of a device lives for the TTL it was announced with, at least the
 minimum lifetime if there is one, so one the device stops announcing is dropped on its own, and

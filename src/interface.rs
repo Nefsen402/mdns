@@ -2039,38 +2039,26 @@ impl Interface {
             if !entry.askable() || !discovered.refreshes(entry) || recent || entry.refresh_due(before).is_none_or(|at| at > now) {
                 continue;
             }
-            // A device that sleeps may ignore the group, and still answers what
-            // is sent to it. If it did not answer that (a retry, as it was asked
-            // already in this window), the group is tried, in case it ignores
-            // what is sent to it instead.
-            let retry = entry.refreshed.is_some_and(|t| entry.soonest().checked_sub(entry.lead(before)).is_none_or(|from| t >= from));
+            let direct = entry.attempts % 2 == 0;
             let device = entry.device.snapshot();
-            let learned = entry.unicast;
             discovered.edit(id, |entry| {
                 entry.refreshed = Some(now);
                 entry.attempts = entry.attempts.saturating_add(1);
             });
-            let direct = ask_directly(direct_address(&device, link), learned, !retry);
             let queries = message::refresh_queries(core::slice::from_ref(&device), *max_packet);
-            let sent = direct.filter(|&addr| ask_at(link, addr, &queries));
-            discovered.edit(id, |entry| entry.asked_direct = sent.map(|addr| (now, addr)));
-            match sent {
-                Some(_) => asked += queries.iter().map(|q| q.questions.len()).sum::<usize>(),
-                None => asking.push(device),
+            match direct_address(&device, link).filter(|_| direct) {
+                Some(addr) if ask_at(link, addr, &queries) => asked += queries.iter().map(|q| q.questions.len()).sum::<usize>(),
+                _ => asking.push(device),
             }
         }
         // What has run out is asked for still, for as long as it is set to be
         // ([`Interface::set_refresh_after_expiry`]), a little less often each
         // time.
-        for (device, first, learned) in tracker.linger_due(now, before) {
+        for (device, direct) in tracker.linger_due(now, before) {
             let queries = message::refresh_queries(core::slice::from_ref(&device), *max_packet);
-            let sent = ask_directly(direct_address(&device, link), learned, first).filter(|&addr| ask_at(link, addr, &queries));
-            if let Some(host) = device.hostname.as_deref() {
-                tracker.linger_asked(host, sent.map(|addr| (now, addr)));
-            }
-            match sent {
-                Some(_) => asked += queries.iter().map(|q| q.questions.len()).sum::<usize>(),
-                None => asking.push(device),
+            match direct_address(&device, link).filter(|_| direct) {
+                Some(addr) if ask_at(link, addr, &queries) => asked += queries.iter().map(|q| q.questions.len()).sum::<usize>(),
+                _ => asking.push(device),
             }
         }
         Ok(asked + ask(link, &message::refresh_queries(&asking, *max_packet))?)
@@ -2113,15 +2101,6 @@ fn ask_at(link: &Link, addr: IpAddr, queries: &[Message]) -> bool {
 /// time will do.
 fn nudge(link: &Link, ll: IpAddr, queries: &[Message]) {
     ask_at(link, ll, queries);
-}
-
-/// Whether to ask a device at `addr`, the address it can be asked at, alone,
-/// and not the group: if it was learned to answer that way at that address, and
-/// otherwise only the first time (`first`), as a device that sleeps may ignore
-/// the group and answer what is sent to it, and the group is for when it does
-/// not.
-fn ask_directly(addr: Option<IpAddr>, learned: Option<IpAddr>, first: bool) -> Option<IpAddr> {
-    addr.filter(|&a| first || learned == Some(a))
 }
 
 /// Where to ask `device` directly: a routable address the link hears the

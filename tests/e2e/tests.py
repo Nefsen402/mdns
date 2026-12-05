@@ -1428,7 +1428,8 @@ class Timers(Case):
         d.advance(10)
         self.not_asked(ha, dev, g, u, "at 110: the wait is now 15 seconds")
         d.advance(6)
-        g = self.asked_group(d, ha, g, "at 116")
+        u = self.asked_alone(d, dev, u, "at 116: every other time at its address")
+        g = ha.count()
 
         # It runs out at 120, and the next is due at 146: it is not shown, but it is asked for.
         d.advance(5)
@@ -1439,12 +1440,17 @@ class Timers(Case):
         d.advance(6)
         g = self.asked_group(d, ha, g, "after it expired, at 147")
         self.assertFalse(d.host("s", "dev.local"), "and still not shown")
-        # The wait doubles: 60 seconds, then 120, then 240.
-        for before, wait_for, to in [(50, 11, 208), (100, 21, 329), (230, 11, 570)]:
+        # The wait doubles: 60 seconds, then 120, then 240, the group and its address by turns.
+        for before, wait_for, to, alone in [(50, 11, 208, True), (100, 21, 329, False), (230, 11, 570, True)]:
             d.advance(before)
             self.not_asked(ha, dev, g, u, f"before {to}")
             d.advance(wait_for)
-            g = self.asked_group(d, ha, g, f"at {to}")
+            if alone:
+                u = self.asked_alone(d, dev, u, f"at {to}")
+                g = ha.count()
+            else:
+                g = self.asked_group(d, ha, g, f"at {to}")
+                u = dev.hearer.count()
         # Ten minutes after it expired (at 720), no more.
         d.advance(200)
         self.not_asked(ha, dev, g, u, "after the time is up")
@@ -1480,7 +1486,8 @@ class Timers(Case):
         d.advance(8)
         g = self.asked_group(d, ha, 0, "at 99")
         d.advance(16)
-        g = self.asked_group(d, ha, g, "at 115")
+        u = self.asked_alone(d, dev, u, "at 115")
+        g = ha.count()
         d.advance(6)
         self.assertFalse(d.host("s", "dev.local"), "expired, and to be asked for again at 145")
         dev.multicast(announcement("dev", "10.9.1.50", ttl=0))
@@ -1498,7 +1505,8 @@ class Timers(Case):
         d.advance(8)
         g = self.asked_group(d, ha, 0, "at 99")
         d.advance(16)
-        g = self.asked_group(d, ha, g, "at 115")
+        u = self.asked_alone(d, dev, u, "at 115")
+        g = ha.count()
         d.advance(6)
         self.assertFalse(d.host("s", "dev.local"))
         d.advance(26)
@@ -1511,45 +1519,6 @@ class Timers(Case):
         self.not_asked(ha, dev, g, u, "at 207, when it would have been")
         d.advance(31)
         self.asked_alone(d, dev, u, "when it is due, at 238")
-
-    def test_a_device_that_answers_what_is_sent_to_it_is_asked_there_and_not_the_group(self):
-        d, ha, dev = self.refreshed("RefreshAfterExpiry=10min\n")
-        d.advance(91)
-        u = self.asked_alone(d, dev, 0, "first, at 91")
-        # It answers (it was heard), and is learned to.
-        dev.multicast(announcement("dev", "10.9.1.50", ttl=120))
-        d.settle()
-        # It lives to 211 and is asked again from 181, and does not answer.
-        g = ha.count()
-        d.advance(91)
-        u = self.asked_alone(d, dev, u, "at 182")
-        d.advance(8)
-        u = self.asked_alone(d, dev, u, "again, at 190: not the group, as a device that has not answered alone would be")
-        d.advance(16)
-        u = self.asked_alone(d, dev, u, "at 206")
-        self.assertTrue(ha.none(asks("dev.local", A), since=g), "the group is not asked")
-        # And after it ran out.
-        d.advance(6)
-        self.assertFalse(d.host("s", "dev.local"), "expired")
-        for to in (242, 342):
-            d.advance(to - (212 if to == 242 else 242))
-            u = self.asked_alone(d, dev, u, f"after it expired, at {to}")
-        self.assertTrue(ha.none(asks("dev.local", A), since=g), "the group is not asked after it, either")
-
-    def test_a_device_that_answers_late_is_not_learned_to_answer_what_is_sent_to_it(self):
-        d, ha, dev = self.refreshed()
-        d.advance(91)
-        u = self.asked_alone(d, dev, 0, "first, at 91")
-        # It answers, but not in the quarter of a second that makes it an answer to that.
-        d.advance(1)
-        dev.multicast(announcement("dev", "10.9.1.50", ttl=120))
-        d.settle()
-        g = ha.count()
-        d.advance(91)
-        u = self.asked_alone(d, dev, u, "at 183, once more first")
-        self.assertTrue(ha.none(asks("dev.local", A), since=g))
-        d.advance(8)
-        self.asked_group(d, ha, g, "and then the group, as it was not learned to")
 
 
 if __name__ == "__main__":
