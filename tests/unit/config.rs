@@ -42,6 +42,25 @@ fn untrusted_interfaces_are_listed_and_checked() {
     assert!(Config::parse("[Segment]\nName=s\nInterfaces=wifi\nUntrusted=wifi\n").is_ok());
 }
 
+/// Two segments may share interfaces, but not a pair that both reflect between:
+/// a segment does not reflect between two of its untrusted interfaces.
+#[test]
+fn segments_may_share_a_pair_that_only_one_reflects_between() {
+    let parse = |a: &str, b: &str| Config::parse(&format!("[Segment]\nName=s\n{a}[Segment]\nName=t\n{b}"));
+    let both = parse("Interfaces=ra,rb\n", "Interfaces=rb,rc,ra\n").unwrap_err().to_string();
+    assert!(both.contains("both reflect between ra and rb") || both.contains("both reflect between rb and ra"), "{both}");
+
+    // One segment keeps the pair apart, as untrusted, and the other joins it.
+    assert!(parse("Interfaces=n1,n2,n3,n4\nUntrusted=n1,n2,n3\n", "Interfaces=n2,n3\n").is_ok());
+    assert!(parse("Interfaces=n2,n3\n", "Interfaces=n1,n2,n3,n4\nUntrusted=n1,n2,n3\n").is_ok());
+    // But a pair of which only one is untrusted is reflected between, its devices one way.
+    assert!(parse("Interfaces=n1,n2,n3\nUntrusted=n2\n", "Interfaces=n2,n3\n").is_err());
+    // And so is a pair that is untrusted in neither.
+    assert!(parse("Interfaces=n1,n2,n3\nUntrusted=n1\n", "Interfaces=n2,n3\n").is_err());
+    // Another pair of three shared may still be the one.
+    assert!(parse("Interfaces=n1,n2,n3\nUntrusted=n2,n3\n", "Interfaces=n1,n2,n3\nUntrusted=n1\n").is_err());
+}
+
 #[test]
 fn a_pattern_matches_what_it_says() {
     assert!(glob("enp*", "enp3s0") && glob("enp*", "enp") && glob("*", "eth0") && glob("*", ""));

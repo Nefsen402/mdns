@@ -234,8 +234,8 @@ or
 .B lo0
 on the BSDs) is not taken by a pattern, as what it hears is what this host
 sends itself: name it to listen on it.
-Two segments that share two or more interfaces are an error where the
-interfaces are named alike, a mistake that is certain.
+Two segments that both reflect between two interfaces that they share are an
+error where the interfaces are named alike, a mistake that is certain.
 Where patterns merely overlap it is not: an interface may come that makes them
 so, or never.
 The segments then act as one that reflects what either would: a device is
@@ -466,8 +466,11 @@ with the lowest index wins, and the other takes over when it goes.
 Reflection is never transitive, because a device reflected onto an interface is
 not reflected again.
 .IP \(bu 2
-Two segments may not share two or more interfaces, since both would reflect
-between that pair; sharing one interface is fine.
+Two segments may not both reflect between a pair of interfaces, since each
+would withdraw the other's announcements; sharing one interface is fine, and so
+is sharing a pair that one of them keeps apart as
+.BR Untrusted= ,
+as several untrusted interfaces do not learn about each other.
 .IP \(bu 2
 An interface may be listed only once per segment.
 .SS [Interface]

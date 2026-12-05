@@ -781,17 +781,17 @@ impl Config {
                 if other.name == seg.name {
                     bail!("two segments are named {:?}", seg.name);
                 }
-                // Two segments sharing a pair of interfaces would both
-                // reflect between them, and each would withdraw the other's
-                // announcements.
+                // Two segments that both reflect between a pair of interfaces
+                // would each withdraw the other's announcements. A pair of
+                // untrusted interfaces is not reflected between, so a segment
+                // that keeps them apart shares them with one that joins them.
                 let shared: Vec<&str> = seg.included().filter(|iface| other.included().any(|o| o == *iface)).collect();
-                if shared.len() >= 2 {
-                    bail!(
-                        "segments {:?} and {:?} both reflect between {}",
-                        other.name,
-                        seg.name,
-                        shared.join(" and ")
-                    );
+                let reflects = |s: &SegmentConfig, a: &str, b: &str| !(covered(&s.untrusted, a) && covered(&s.untrusted, b));
+                let both = shared.iter().enumerate().find_map(|(n, a)| {
+                    shared[n + 1..].iter().find(|b| reflects(other, a, b) && reflects(seg, a, b)).map(|b| (*a, *b))
+                });
+                if let Some((a, b)) = both {
+                    bail!("segments {:?} and {:?} both reflect between {a} and {b}", other.name, seg.name);
                 }
             }
         }
