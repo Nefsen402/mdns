@@ -34,11 +34,9 @@ pub struct Tracker {
     pub types: BTreeSet<String>,
     /// The least a device is kept after it was last heard from.
     pub min_lifetime: Duration,
-    /// How long after a device ran out it is still asked to answer again:
-    /// zero is not at all.
+    /// How long after an address of a device ran out the device is still asked
+    /// to answer again for it: zero is not at all ([`Entry::lapsed`]).
     pub linger: Duration,
-    /// The devices that ran out and are still asked for ([`Tracker::linger`]).
-    pub lingering: Vec<Lingering>,
     /// How many addresses of a family a discovered device is kept with.
     pub max_addrs: usize,
     /// How many devices it remembers, at most.
@@ -60,7 +58,6 @@ impl Default for Tracker {
             types: BTreeSet::new(),
             min_lifetime: DEFAULT_MIN_LIFETIME,
             linger: Duration::ZERO,
-            lingering: Vec::new(),
             max_addrs: DEFAULT_MAX_ADDRS,
             max_devices: DEFAULT_MAX_DEVICES,
             max_services: DEFAULT_MAX_SERVICES,
@@ -167,7 +164,7 @@ impl Tracker {
     /// Forget every device, as when the interface is gone: they cannot be
     /// reached through it. They are found again once it is back.
     pub fn forget(&mut self) -> Touched {
-        self.lingering.clear();
+        self.discovered.drop_lingering();
         let mut touched = Touched::default();
         let ids: Vec<Id> = self.discovered.ids().collect();
         for &id in &ids {
@@ -180,69 +177,66 @@ impl Tracker {
     }
 
     /// Drop the devices that have run out by `now`, and the addresses of the
-    /// others that have, noting them in what is returned.
+    /// others that have, noting them in what is returned. An address that ran out
+    /// is asked for still, for [`Tracker::linger`] more, and so is a device whose
+    /// last one is, out of sight.
     pub fn expire(&mut self, now: Instant) -> Touched {
         let mut touched = Touched::default();
         // Those of which something has run out: the devices themselves, and
         // of the others, the addresses that ran out on their own.
         let (stale, running): (Vec<Id>, Vec<Id>) =
             self.discovered.running_out(now).into_iter().partition(|&id| self.discovered.get(id).expires <= now);
+        let (linger, max_addrs) = (self.linger, self.max_addrs);
         for &id in &stale {
-            touched.note(&self.discovered, id);
+            // One that is out of sight already was not in sight to go.
+            if !self.discovered.get(id).lingering {
+                touched.note(&self.discovered, id);
+            }
         }
         // A device whose last address ran out is kept, with its other records,
         // but nothing can reach it: it is noted, for the questions it answered
         // to be asked again.
         for id in running {
-            touched.note(&self.discovered, id);
+            if !self.discovered.get(id).lingering {
+                touched.note(&self.discovered, id);
+            }
             let lost = self.discovered.edit(id, |entry| {
                 let had = !entry.device.borrow().addresses.is_empty();
-                entry.expire_addrs(now);
+                entry.expire_addrs(now, linger, max_addrs);
                 (had && entry.device.borrow().addresses.is_empty()).then(|| entry.device.clone())
             });
             touched.unreachable.extend(lost.flatten());
+            // What is out of sight is dropped with the last address that was asked for.
+            if self.discovered.get(id).lingering && self.discovered.get(id).lapsed.is_empty() {
+                self.discovered.remove(id);
+            }
         }
         for id in stale {
-            if let Some(entry) = self.discovered.remove(id) {
-                self.linger_on(entry, now);
+            // A device that is out of sight has been for long enough now. One that has just run
+            // out stays so, if an address of it is asked for still.
+            if self.discovered.get(id).lingering || !self.linger_on(id, now) {
+                self.discovered.remove(id);
             }
         }
         touched
     }
 
-    /// Go on asking for `entry`, a device that has just run out, for
-    /// [`Tracker::linger`] more, if it was asked to answer again before and
-    /// there is a name to ask for.
-    fn linger_on(&mut self, entry: Entry, now: Instant) {
-        let Some(before) = self.discovered.refresh_margin() else { return };
-        let named = entry.device.borrow().hostname.is_some();
-        if self.linger.is_zero() || !named || !self.discovered.refreshes(&entry) || self.lingering.len() >= self.max_devices {
-            return;
+    /// Go on asking for the addresses of the device `id`, which has just run out, that are
+    /// asked for still: it stays among the devices, out of sight, and is asked when its time comes
+    /// like those that have not run out, and dropped with the last of them. Whether it does.
+    fn linger_on(&mut self, id: Id, now: Instant) -> bool {
+        let (linger, max_addrs) = (self.linger, self.max_addrs);
+        if linger.is_zero() || self.discovered.refresh_margin().is_none() || self.discovered.lingering_len() >= self.max_devices {
+            return false;
         }
-        let next = entry.refreshed.and_then(|t| t.checked_add(retry_gap(before, entry.attempts))).unwrap_or(now);
-        let Some(until) = entry.soonest().checked_add(self.linger) else { return };
-        self.lingering.push(Lingering { device: entry.device.snapshot(), until, next, attempts: entry.attempts });
-    }
-
-    /// The devices that ran out that are to be asked to answer again by `now`,
-    /// each with whether to ask it at its address, not the group: every other
-    /// time, as the live ones are. Those that have been asked for long enough
-    /// are dropped.
-    pub fn linger_due(&mut self, now: Instant, before: Duration) -> Vec<(Device, bool)> {
-        self.lingering.retain(|l| l.until > now);
-        let mut due = Vec::new();
-        for l in self.lingering.iter_mut().filter(|l| l.next <= now) {
-            let direct = l.attempts % 2 == 0;
-            l.attempts = l.attempts.saturating_add(1);
-            l.next = now.checked_add(retry_gap(before, l.attempts)).unwrap_or(l.until);
-            due.push((l.device.clone(), direct));
+        let entry = self.discovered.get(id);
+        if entry.device.borrow().hostname.is_none() || !self.discovered.refreshes(entry) {
+            return false;
         }
-        due
-    }
-
-    /// The soonest a device that ran out is asked for, or given up on.
-    pub fn next_linger(&self) -> Option<Instant> {
-        self.lingering.iter().map(|l| l.next.min(l.until)).min()
+        self.discovered.edit(id, |entry| entry.expire_addrs(now, linger, max_addrs));
+        let Some(until) = self.discovered.get(id).lapsed.iter().map(|l| l.until).max() else { return false };
+        self.discovered.linger(id, until);
+        true
     }
 
     /// Bring the devices up to date with what `msg`, a packet from `src` at
@@ -273,7 +267,11 @@ impl Tracker {
         };
         if !leaving.is_empty() {
             // One that already ran out and is still asked for is not, now.
-            self.lingering.retain(|l| !leaving.iter().any(|name| l.device.hostname.as_deref().is_some_and(|h| h.eq_ignore_ascii_case(name))));
+            for name in &leaving {
+                if let Some(id) = self.discovered.find_lingering(name) {
+                    self.discovered.remove(id);
+                }
+            }
             let mut gone: Vec<Id> = leaving.iter().filter_map(|name| self.discovered.find_host(name)).collect();
             gone.extend(self.discovered.find_nameless(&src));
             gone.dedup();
@@ -313,8 +311,12 @@ impl Tracker {
         let mut resolved: Vec<(Id, String)> = Vec::new();
 
         // A device that ran out and is heard again is asked for no more.
-        if !self.lingering.is_empty() {
-            self.lingering.retain(|l| !reports.iter().any(|r| l.device.hostname.as_deref().is_some_and(|h| h.eq_ignore_ascii_case(&r.host))));
+        if self.discovered.lingering_len() > 0 {
+            for report in &reports {
+                if let Some(id) = self.discovered.find_lingering(&report.host) {
+                    self.discovered.remove(id);
+                }
+            }
         }
 
         for report in &reports {
@@ -364,6 +366,7 @@ impl Tracker {
             entry.make_room(&addrs, &report.flushed, &report.gone, max_addrs);
             entry.device.borrow_mut().learn(report, &addrs, max_addrs, max_services);
             entry.renew_addrs(&addrs, &report.ttls, now, floor);
+            entry.lapsed.clear();
             if entry.soonest() != was {
                 entry.began = now;
                 entry.attempts = 0;
@@ -581,6 +584,24 @@ pub struct Entry {
     /// When it was last asked on its link-local address, for the kernel to
     /// find its link-layer address ([`NUDGE_GAP`]).
     pub nudged: Option<Instant>,
+    /// The addresses it announced that ran out, each asked for still for a while more in case the
+    /// device only does not answer from it ([`Tracker::linger`]), as it was asked for before it
+    /// ran out. Not one learned from the neighbour table, which is what it has. None, once the
+    /// device is heard again: it may have moved, and is not to be asked for what it had.
+    pub lapsed: Vec<Lapsed>,
+    /// The device itself has run out, but an address of it is asked for still: out of sight, found
+    /// by none of the tables but by its hostname ([`Devices::find_lingering`]), so that it can be
+    /// dropped when it is heard again. Its `expires` is when the last of them is given up on.
+    pub lingering: bool,
+}
+
+/// An address that ran out, and is asked for until `until`: a time the device was last known to
+/// have it, `ran_out`, from which the asking goes on as it was before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lapsed {
+    pub ip: IpAddr,
+    pub ran_out: Instant,
+    pub until: Instant,
 }
 
 impl Entry {
@@ -588,7 +609,7 @@ impl Entry {
     /// one.
     pub fn new(now: Instant, from: IpAddr, hostname: Option<&str>) -> Entry {
         let device = Shared::new(Device { hostname: hostname.map(String::from), ..Device::default() });
-        Entry { device, from, expires: now, addr_expires: HashMap::new(), began: now, refreshed: None, attempts: 0, nudged: None }
+        Entry { device, from, expires: now, addr_expires: HashMap::new(), began: now, refreshed: None, attempts: 0, nudged: None, lapsed: Vec::new(), lingering: false }
     }
 
     /// Its records that answer `q`, each with the time it has left here as
@@ -625,21 +646,34 @@ impl Entry {
     }
 
     /// When it is next due to be asked to answer again, if it is: `lead`
-    /// before the soonest it or one of its addresses runs out, and not again
+    /// before the soonest it or one of its addresses runs out, and from when an
+    /// address did, for as long as it is asked for still ([`Entry::lapsed`]); not again
     /// until the gap has passed since it was last asked. Not if it is to be
     /// dropped by then, nor if there is nothing to ask it.
     pub fn refresh_due(&self, before: Duration) -> Option<Instant> {
         if !self.askable() {
             return None;
         }
-        let soonest = self.soonest();
-        let at = soonest.checked_sub(self.lead(before)).unwrap_or(Instant::START);
+        // A device that ran out has only what is asked for still.
+        let live = (!self.lingering).then(|| self.soonest());
+        let opens = live
+            .map(|soonest| soonest.checked_sub(self.lead(before)).unwrap_or(Instant::START))
+            .into_iter()
+            .chain(self.lapsed.iter().map(|l| l.ran_out))
+            .min()?;
+        let ends = live.into_iter().chain(self.lapsed.iter().map(|l| l.until)).max()?;
         let at = match self.refreshed.map(|t| t.checked_add(retry_gap(before, self.attempts))) {
-            Some(Some(again)) => at.max(again),
+            Some(Some(again)) => opens.max(again),
             Some(None) => return None, // never again
-            None => at,
+            None => opens,
         };
-        (at < soonest).then_some(at)
+        (at < ends).then_some(at)
+    }
+
+    /// The soonest anything of it is due: something runs out, or an address that did is given
+    /// up on.
+    pub fn next_expiry(&self) -> Instant {
+        self.lapsed.iter().map(|l| l.until).fold(self.soonest(), Instant::min)
     }
 
     /// Renew those of `addrs` it has, each for its TTL in `ttls` but at least
@@ -693,13 +727,28 @@ impl Entry {
         }
     }
 
-    /// Drop the addresses that have run out by `now`. Returns whether any had.
-    pub fn expire_addrs(&mut self, now: Instant) -> bool {
-        let gone: Vec<IpAddr> = self.addr_expires.iter().filter(|&(_, at)| *at <= now).map(|(a, _)| *a).collect();
-        for addr in &gone {
+    /// Drop the addresses that have run out by `now`, to be asked for for `linger` more,
+    /// at most `max_addrs` of them, and give up on those that have been for long enough.
+    /// Returns whether any ran out.
+    pub fn expire_addrs(&mut self, now: Instant, linger: Duration, max_addrs: usize) -> bool {
+        self.lapsed.retain(|l| l.until > now);
+        let mut gone: Vec<(IpAddr, Instant)> = self.addr_expires.iter().filter(|&(_, at)| *at <= now).map(|(a, at)| (*a, *at)).collect();
+        gone.sort_by_key(|&(_, at)| at);
+        for (addr, ran_out) in &gone {
             self.addr_expires.remove(addr);
+            let announced = self.device.borrow().addresses.iter().any(|a| a.ip == *addr && a.origin == Origin::Announced);
+            if let Some(until) = ran_out.checked_add(linger).filter(|until| announced && *until > now) {
+                self.lapsed.retain(|l| l.ip != *addr);
+                self.lapsed.push(Lapsed { ip: *addr, ran_out: *ran_out, until });
+            }
         }
-        edit(&mut self.device.borrow_mut().addresses).retain(|a| !gone.contains(&a.ip));
+        let excess = self.lapsed.len().saturating_sub(max_addrs);
+        if excess > 0 {
+            // The oldest are given up on first.
+            self.lapsed.sort_by_key(|l| l.until);
+            self.lapsed.drain(..excess);
+        }
+        edit(&mut self.device.borrow_mut().addresses).retain(|a| !gone.iter().any(|(ip, _)| *ip == a.ip));
         !gone.is_empty()
     }
 
@@ -730,37 +779,6 @@ pub fn retry_gap(before: Duration, attempts: u32) -> Duration {
     base.saturating_mul(1 << attempts.saturating_sub(1).min(20))
 }
 
-/// A device that has run out, that is still asked to answer again for a while
-/// in case it is only out of reach: if it answers it is heard like any other.
-#[derive(Debug)]
-pub struct Lingering {
-    /// What it was, for what to ask it.
-    pub device: Device,
-    /// When to stop asking.
-    pub until: Instant,
-    /// When to ask next.
-    pub next: Instant,
-    pub attempts: u32,
-}
-
-// The discovered devices of an interface, each held in one place, and how they
-// are found.
-//
-// A device is [kept](Table) and called by its [`Id`]; nothing about it tells
-// it apart from another. It is found by its hostname, or if it has none by
-// the address it was first heard from, and by the addresses it has, the
-// names it answers for, whether it has a service whose host is not known,
-// and when it next needs something done: when something of it runs out, and
-// when it is to be asked again. There is at most one device to a hostname:
-// those that look for one find it before they make one.
-//
-// The tables hold a hash or a time and an id, and confirm by looking into
-// the device, so they can be made again from the devices alone
-// ([`Devices::check`] does, and compares). A table follows a device when it
-// is told that it changed ([`Devices::reindex`]), given what the tables held
-// of it before ([`Indexed`]), or when it is changed by [`Devices::edit`],
-// and when it goes.
-
 /// What the tables hold of a device: the hashes of its addresses and of the
 /// names it answers for, each once, in order, and the times it is held under.
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
@@ -786,6 +804,9 @@ pub(crate) struct Devices {
     /// The devices with a service whose host is not known yet (a bare browse
     /// answer): the ones to look at when it is, rather than all of them.
     unresolved: HashSet<Id>,
+    /// The devices that ran out and are asked for still ([`Entry::lingering`]), by the
+    /// hash of their hostname. They are in no other table by name or address.
+    lingering: Multi,
     /// The devices by the soonest that they, or one of their addresses, runs
     /// out.
     by_soonest: BTreeSet<(Instant, Id)>,
@@ -804,12 +825,18 @@ pub(crate) struct Devices {
 }
 
 impl Devices {
+    /// How many devices there are in sight.
     pub fn len(&self) -> usize {
-        self.table.len()
+        self.table.len() - self.lingering.pairs
+    }
+
+    /// How many ran out and are asked for still.
+    pub fn lingering_len(&self) -> usize {
+        self.lingering.pairs
     }
 
     pub fn try_get(&self, id: Id) -> Option<&Entry> {
-        self.table.try_get(id)
+        self.table.try_get(id).filter(|entry| !entry.lingering)
     }
 
     pub fn get(&self, id: Id) -> &Entry {
@@ -878,8 +905,11 @@ impl Devices {
         self.by_addr.move_between(id, &held.addrs, &[]);
         self.by_name.move_between(id, &held.names, &[]);
         self.by_from.remove(hash_addr(&self.hasher, &entry.from), id);
+        if let Some(host) = entry.device.borrow().hostname.as_deref() {
+            self.lingering.remove(hash_name(&self.hasher, host), id);
+        }
         self.unresolved.remove(&id);
-        self.by_soonest.remove(&(entry.soonest(), id));
+        self.by_soonest.remove(&(held.soonest.unwrap_or_else(|| entry.next_expiry()), id));
         if let Some(at) = held.refresh_at {
             self.by_refresh.remove(&(at, id));
         }
@@ -887,11 +917,53 @@ impl Devices {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Entry> {
+        self.table.iter().filter(|entry| !entry.lingering)
+    }
+
+    /// Every device held, those asked for after they ran out too.
+    pub fn iter_all(&self) -> impl Iterator<Item = &Entry> {
         self.table.iter()
     }
 
     pub fn ids(&self) -> impl Iterator<Item = Id> + '_ {
-        self.table.ids()
+        self.table.ids().filter(|&id| !self.table.get(id).lingering)
+    }
+
+    /// Keep the device `id`, which has just run out, out of sight but asked to answer
+    /// again until `until`, out of the tables by address, name and sender, and by its
+    /// hostname in the one for those that ran out. How often it is asked goes on from
+    /// where it was ([`Entry::refresh_due`]).
+    pub fn linger(&mut self, id: Id, until: Instant) {
+        let was = self.indexed(self.table.get(id));
+        let entry = self.table.get_mut(id);
+        entry.lingering = true;
+        entry.expires = until;
+        entry.addr_expires.clear();
+        let from = hash_addr(&self.hasher, &entry.from);
+        let host = entry.device.borrow().hostname.as_deref().map(|host| hash_name(&self.hasher, host));
+        self.by_from.remove(from, id);
+        if let Some(host) = host {
+            self.lingering.add(host, id);
+        }
+        self.reindex_id(id, &was);
+    }
+
+    /// The device that ran out and is asked for still, with the hostname `host`.
+    pub fn find_lingering(&self, host: &str) -> Option<Id> {
+        let named = |id: &Id| self.table.get(*id).device.borrow().hostname.as_deref().is_some_and(|own| own.eq_ignore_ascii_case(host));
+        self.lingering.under(hash_name(&self.hasher, host)).find(named)
+    }
+
+    /// Stop asking for the addresses that ran out, and drop the devices that are only held for them.
+    pub fn drop_lingering(&mut self) {
+        let ids: Vec<Id> = self.table.ids().filter(|&id| self.table.get(id).lingering || !self.table.get(id).lapsed.is_empty()).collect();
+        for id in ids {
+            if self.table.get(id).lingering {
+                self.remove(id);
+            } else {
+                self.edit(id, |entry| entry.lapsed.clear());
+            }
+        }
     }
 
     /// When `entry` is next due to be asked to answer again, if it is: before
@@ -920,6 +992,9 @@ impl Devices {
 
     /// What the tables would hold of `entry`.
     pub fn indexed(&self, entry: &Entry) -> Indexed {
+        if entry.lingering {
+            return Indexed { soonest: Some(entry.next_expiry()), refresh_at: self.refresh_at(entry), ..Indexed::default() };
+        }
         let mut addrs: Vec<u64> = entry.device.borrow().addrs().map(|addr| hash_addr(&self.hasher, &addr)).collect();
         let mut names = Vec::new();
         entry.device.borrow().for_each_name(&Advertise::ALL, |name| names.push(hash_name(&self.hasher, name)));
@@ -927,7 +1002,7 @@ impl Devices {
             hashes.sort_unstable();
             hashes.dedup();
         }
-        Indexed { addrs, names, soonest: Some(entry.soonest()), refresh_at: self.refresh_at(entry) }
+        Indexed { addrs, names, soonest: Some(entry.next_expiry()), refresh_at: self.refresh_at(entry) }
     }
 
     /// What the tables hold of the device, as of now; nothing if it is gone.
@@ -947,7 +1022,7 @@ impl Devices {
         let now = self.indexed(entry);
         self.by_addr.move_between(id, &was.addrs, &now.addrs);
         self.by_name.move_between(id, &was.names, &now.names);
-        if entry.device.borrow().services.iter().any(|s| s.target().is_none()) {
+        if !entry.lingering && entry.device.borrow().services.iter().any(|s| s.target().is_none()) {
             self.unresolved.insert(id);
         } else {
             self.unresolved.remove(&id);
@@ -1037,6 +1112,17 @@ impl Devices {
         let (mut addrs, mut names, mut unresolved, mut froms, mut refreshed) = (0, 0, 0, 0, 0);
         for id in self.table.ids() {
             let entry = self.table.get(id);
+            if entry.lingering {
+                assert!(self.by_soonest.contains(&(entry.next_expiry(), id)), "by when it runs out: {entry:?}");
+                if let Some(at) = self.refresh_at(entry) {
+                    refreshed += 1;
+                    assert!(self.by_refresh.contains(&(at, id)), "by when it is asked again: {entry:?}");
+                }
+                let host = entry.device.borrow().hostname.clone().expect("one that is asked for has a name");
+                assert_eq!(self.find_lingering(&host), Some(id), "found by its name: {entry:?}");
+                assert_eq!(self.find_host(&host), None, "and by no other: {entry:?}");
+                continue;
+            }
             let indexed = self.indexed(entry);
             addrs += indexed.addrs.len();
             names += indexed.names.len();
@@ -1054,14 +1140,15 @@ impl Devices {
                 Some(host) => assert_eq!(self.find_host(host), Some(id), "a hostname is had once: {entry:?}"),
                 None => assert_eq!(self.find_nameless(&entry.from), Some(id), "one with no hostname per address: {entry:?}"),
             }
-            assert!(self.by_soonest.contains(&(entry.soonest(), id)), "by when it runs out: {entry:?}");
+            assert!(self.by_soonest.contains(&(entry.next_expiry(), id)), "by when it runs out: {entry:?}");
             if let Some(at) = self.refresh_at(entry) {
                 refreshed += 1;
                 assert!(self.by_refresh.contains(&(at, id)), "by when it is asked again: {entry:?}");
             }
         }
         assert_eq!((self.by_addr.pairs, self.by_name.pairs, self.unresolved.len()), (addrs, names, unresolved));
-        assert_eq!((self.by_from.pairs, self.by_soonest.len(), self.by_refresh.len()), (froms, self.len(), refreshed));
+        assert_eq!((self.by_from.pairs, self.by_soonest.len(), self.by_refresh.len()), (froms, self.table.len(), refreshed));
+        assert_eq!(self.lingering.pairs, self.table.len() - froms);
     }
 
     /// How many (address, device) pairs the tables hold.

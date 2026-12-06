@@ -837,9 +837,6 @@ impl State {
     fn next_due(&self, _now: Instant) -> Option<Instant> {
         let mut next = self.tracker.discovered.next_due();
         let mut see = |at: Instant| next = Some(next.map_or(at, |n| n.min(at)));
-        if let Some(at) = self.tracker.next_linger().filter(|_| !self.link.is_empty()) {
-            see(at);
-        }
         for p in &self.probing {
             see(p.next);
         }
@@ -858,7 +855,7 @@ impl State {
         let before = self.refresh_margin().filter(|_| !self.link.is_empty());
         self.tracker.discovered.set_refresh(before, self.active && self.upkeep.before.is_some(), &self.watched);
         if before.is_none() {
-            self.tracker.lingering.clear();
+            self.tracker.discovered.drop_lingering();
         }
     }
 
@@ -874,25 +871,25 @@ impl State {
     /// `refresh` or `re-announce`), to whom, and when. What
     /// [`State::next_due`] and [`Interface::pending`] are made of.
     fn for_each_deadline(&self, f: &mut dyn FnMut(&'static str, &dyn fmt::Display, Instant)) {
-        for e in self.tracker.discovered.iter() {
+        for e in self.tracker.discovered.iter_all() {
             let hostname = e.device.borrow().hostname.clone();
             let who: &dyn fmt::Display = match &hostname {
                 Some(host) => host,
                 None => &e.from,
             };
-            f("expire", who, e.expires);
+            if !e.lingering {
+                f("expire", who, e.expires);
+            }
             // Its addresses that run out before it does, each on its own.
             for (addr, &at) in e.addr_expires.iter().filter(|&(_, at)| *at < e.expires) {
                 f("expire", &Labelled(who, addr), at);
             }
+            // Those that did, until they are given up on.
+            for l in &e.lapsed {
+                f("expire", &Labelled(who, &l.ip), l.until);
+            }
             if let Some(at) = self.tracker.discovered.refresh_at(e).filter(|_| !self.link.is_empty()) {
                 f("refresh", who, at);
-            }
-        }
-        if !self.link.is_empty() {
-            for l in &self.tracker.lingering {
-                let who = l.device.hostname.as_deref().unwrap_or_default();
-                f("refresh", &who, l.next.min(l.until));
             }
         }
         for p in &self.probing {
@@ -1227,7 +1224,7 @@ impl Interface {
         let mut state = self.state.borrow_mut();
         state.tracker.linger = span.unwrap_or(Duration::ZERO);
         if span.is_none() {
-            state.tracker.lingering.clear();
+            state.tracker.discovered.drop_lingering();
         }
     }
 
@@ -2026,18 +2023,20 @@ impl Interface {
         let mut guard = self.state.borrow_mut();
         // The margin the interface is set to, which the devices are held in the order of: none
         // where it is off, or there is no way to ask.
-        let before = guard.refresh_margin();
+        let off = guard.refresh_margin().is_none();
         let State { tracker, link, max_packet, .. } = &mut *guard;
-        let Some(before) = before.filter(|_| !link.is_empty()) else {
+        if off || link.is_empty() {
             return Ok(0);
-        };
+        }
         let Tracker { discovered, .. } = tracker;
 
         // Due when its own time to be asked has come: ahead of when it, or one of
         // its addresses, is about to run out by less than `before` for one with a
         // short TTL, and not again until the gap has passed since it was asked.
         // The devices are held in the order of it, so that those that are not due
-        // are not looked at. Not what has already run out: it is about to be dropped.
+        // are not looked at, nor is what has already run out, which is about to be dropped (what
+        // is asked for still after it ran out ([`Interface::set_refresh_after_expiry`]) is held
+        // among them, and not apart).
         let (mut asking, mut asked) = (Vec::new(), 0);
         for id in discovered.due_for_refresh(now) {
             let entry = discovered.get(id);
@@ -2046,22 +2045,16 @@ impl Interface {
             }
             let direct = entry.attempts % 2 == 0;
             let device = entry.device.snapshot();
+            // An address that ran out is asked at, if there is one, to see if it is there still: each
+            // in turn, as the direct questions go.
+            let lapsed: Vec<IpAddr> = entry.lapsed.iter().map(|l| l.ip).filter(|ip| link.reaches(*ip)).collect();
+            let lapsed = lapsed.get(usize::try_from(entry.attempts / 2).unwrap_or(0) % lapsed.len().max(1)).copied();
             discovered.edit(id, |entry| {
                 entry.refreshed = Some(now);
                 entry.attempts = entry.attempts.saturating_add(1);
             });
             let queries = message::refresh_queries(core::slice::from_ref(&device), *max_packet);
-            match direct_address(&device, link).filter(|_| direct) {
-                Some(addr) if ask_at(link, addr, &queries) => asked += queries.iter().map(|q| q.questions.len()).sum::<usize>(),
-                _ => asking.push(device),
-            }
-        }
-        // What has run out is asked for still, for as long as it is set to be
-        // ([`Interface::set_refresh_after_expiry`]), a little less often each
-        // time.
-        for (device, direct) in tracker.linger_due(now, before) {
-            let queries = message::refresh_queries(core::slice::from_ref(&device), *max_packet);
-            match direct_address(&device, link).filter(|_| direct) {
+            match lapsed.or_else(|| direct_address(&device, link)).filter(|_| direct) {
                 Some(addr) if ask_at(link, addr, &queries) => asked += queries.iter().map(|q| q.questions.len()).sum::<usize>(),
                 _ => asking.push(device),
             }

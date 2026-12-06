@@ -3128,6 +3128,39 @@ fn scale_of_an_upkeep_with_all_the_devices_in_the_window_to_be_asked_again() {
     }
 }
 
+/// What an upkeep costs when the addresses of all the devices have run out and are asked for still, and
+/// none is due: like the devices that have not run out, it looks at those that are due and not at the rest.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn scale_of_an_upkeep_with_all_the_addresses_run_out_and_asked_for_still() {
+    CHECKING.with(|checking| checking.set(false));
+    println!("{:>7} {:>11} {:>14} {:>16} {:>10} {:>11}", "devices", "expire us", "asking all us", "none due us", "next_due", "dropped us");
+    for n in [128, 1023, 4096, 10_000] {
+        let seg = crowded(n);
+        seg.set_refresh_after_expiry(Some(Duration::from_secs(600)));
+        // Their addresses last 300 seconds, and the devices as long as the longest of their records, 4500.
+        let ran_out = Instant::now() + Duration::from_secs(301);
+        let started = std::time::Instant::now();
+        seg.expire(ran_out);
+        let expire = started.elapsed().as_secs_f64() * 1e6;
+        assert!(seg.devices().iter().all(|d| d.addresses.is_empty()) && seg.devices().len() == n);
+        let started = std::time::Instant::now();
+        seg.upkeep(ran_out);
+        let asking = started.elapsed().as_secs_f64() * 1e6;
+        let idle = micros(20, || seg.upkeep(ran_out));
+        let next_due = micros(20, || {
+            std::hint::black_box(seg.next_due());
+        });
+        // Past when they are asked for.
+        let started = std::time::Instant::now();
+        seg.upkeep(Instant::now() + Duration::from_secs(300 + 601));
+        let dropped = started.elapsed().as_secs_f64() * 1e6;
+        assert!(seg.state.borrow().tracker.discovered.iter_all().all(|e| e.lapsed.is_empty()));
+        println!("{n:>7} {expire:>11.0} {asking:>14.0} {idle:>16.1} {next_due:>10.2} {dropped:>11.0}");
+        assert!(idle < 5.0, "an upkeep with none due looked at the devices that ran out: {idle} us for {n}");
+    }
+}
+
 #[test]
 #[ignore = "a measurement, not a check"]
 fn scale_of_what_a_full_interface_costs_to_reflect_with() {
@@ -3805,6 +3838,114 @@ fn a_goodbye_ends_asking_for_a_device_that_expired() {
     assert_eq!(seg.next_due(), None);
 }
 
+/// An address that ran out is asked for still, for as long as it is set to be, though the device has
+/// not run out: its records last longer than its address does.
+#[test]
+fn an_address_that_ran_out_is_asked_for_though_the_device_has_not() {
+    let (seg, _rx) = wired();
+    seg.set_refresh_after_expiry(Some(Duration::from_secs(600)));
+    let t0 = Instant::now();
+    // Its address lasts the minimum lifetime, 300 seconds; the device, the longest of its records, 4500.
+    hear(&seg, "10.0.1.7", vec![
+        ptr("_http._tcp.local", "Dev._http._tcp.local"),
+        srv("Dev._http._tcp.local", 80, "host.local"),
+        a_record("host.local", "10.0.1.7"),
+    ]);
+    seg.set_refresh_before(Some(Duration::from_secs(30)));
+    let mut asks = Vec::new();
+    for sec in 0..1200u64 {
+        let at = t0 + Duration::from_secs(sec);
+        seg.expire(at);
+        if seg.refresh(at).unwrap() > 0 {
+            asks.push(sec);
+        }
+    }
+    // The device is there, with no address, and asked for from the start of the margin, and after
+    // the address ran out, at doubling waits, until 600 seconds after it did.
+    assert_eq!(seg.devices().len(), 1);
+    assert!(seg.devices()[0].addresses.is_empty());
+    assert!(asks.iter().any(|&s| s > 300 && s < 900), "{asks:?}");
+    assert!(asks.iter().all(|&s| s < 900), "{asks:?}");
+    let waits: Vec<u64> = asks.windows(2).map(|w| w[1] - w[0]).collect();
+    for pair in waits.windows(2) {
+        assert!(pair[1] >= 2 * pair[0] - 2 && pair[1] <= 2 * pair[0] + 2, "doubling: {asks:?}");
+    }
+    assert!(seg.state.borrow().tracker.discovered.iter().all(|e| e.lapsed.is_empty()));
+}
+
+/// Each address that ran out is asked for, for as long after it did as is set, since a device may only
+/// not answer from one; and none when the device is announced again, whichever address it announces: one
+/// that moved is not to be asked for what it had.
+#[test]
+fn each_address_that_ran_out_is_asked_for_and_none_once_the_device_is_heard_again() {
+    let a = |ttl: u32, addr: &str| record("host.local".into(), true, ttl, RData::A(addr.parse().unwrap()));
+    let announce = |seg: &Interface, addrs: &[(u32, &str)]| {
+        let mut records = vec![srv("Dev._http._tcp.local", 80, "host.local"), ptr("_http._tcp.local", "Dev._http._tcp.local")];
+        records.extend(addrs.iter().map(|&(ttl, addr)| a(ttl, addr)));
+        hear(seg, "10.0.1.7", records);
+    };
+    let lapsed = |seg: &Interface| -> Vec<IpAddr> {
+        let state = seg.state.borrow();
+        state.tracker.discovered.iter_all().flat_map(|e| e.lapsed.iter().map(|l| l.ip)).collect()
+    };
+    let set = || {
+        let (seg, _rx) = wired();
+        seg.set_min_lifetime(Duration::ZERO);
+        seg.set_refresh_after_expiry(Some(Duration::from_secs(600)));
+        seg.set_refresh_before(Some(Duration::from_secs(30)));
+        seg
+    };
+    let t0 = Instant::now();
+    let seg = set();
+    announce(&seg, &[(120, "10.0.1.7"), (240, "10.0.1.8")]);
+    seg.expire(t0 + Duration::from_secs(130));
+    assert_eq!(lapsed(&seg), [ip("10.0.1.7")]);
+    seg.expire(t0 + Duration::from_secs(250));
+    assert_eq!(lapsed(&seg), [ip("10.0.1.7"), ip("10.0.1.8")]);
+    // Each is given up on 600 seconds after it ran out, the first first.
+    seg.expire(t0 + Duration::from_secs(721));
+    assert_eq!(lapsed(&seg), [ip("10.0.1.8")]);
+    seg.expire(t0 + Duration::from_secs(841));
+    assert!(lapsed(&seg).is_empty());
+
+    // Heard again, by any address, it is asked for none.
+    let seg = set();
+    announce(&seg, &[(120, "10.0.1.7"), (240, "10.0.1.8")]);
+    seg.expire(t0 + Duration::from_secs(130));
+    assert_eq!(lapsed(&seg), [ip("10.0.1.7")]);
+    announce(&seg, &[(240, "10.0.1.8")]);
+    assert!(lapsed(&seg).is_empty());
+
+}
+
+/// An address the neighbour table gave a device is not asked for after it ran out: it is what the
+/// table has, and is gone with its entry.
+#[test]
+fn an_address_from_the_neighbour_table_is_not_asked_for_when_it_goes() {
+    let (seg, _rx) = wired();
+    seg.set_refresh_after_expiry(Some(Duration::from_secs(600)));
+    seg.set_refresh_before(Some(Duration::from_secs(30)));
+    seg.set_prefixes(vec![prefix("10.0.2.0/24"), prefix("fd00:0:2::/64")]);
+    seg.neighbour(ip("fd00:0:2::73"), Some(MAC.to_vec()));
+    seg.neighbour(ip("fe80::609:86ff:fe43:e3f6"), Some(MAC.to_vec()));
+    let t0 = Instant::now();
+    hear(&seg, "10.0.2.73", vec![
+        a_record("speakers.local", "10.0.2.73"),
+        aaaa("speakers.local", "fe80::609:86ff:fe43:e3f6"),
+        srv("Speakers._airplay._tcp.local", 7000, "speakers.local"),
+        ptr("_airplay._tcp.local", "Speakers._airplay._tcp.local"),
+    ]);
+    seg.expire(t0 + Duration::from_secs(400));
+    let state = seg.state.borrow();
+    let lapsed: Vec<IpAddr> = state.tracker.discovered.iter().flat_map(|e| e.lapsed.iter().map(|l| l.ip)).collect();
+    assert_eq!(lapsed.len(), 2, "what it announced: {lapsed:?}");
+    assert!(!lapsed.contains(&ip("fd00:0:2::73")), "{lapsed:?}");
+    drop(state);
+    // It is there still, with the one the table has.
+    let d = seg.devices().into_iter().find(|d| d.hostname.is_some()).unwrap();
+    assert!(d.addresses.iter().any(|a| a.ip == ip("fd00:0:2::73") && a.origin == Origin::Neighbour));
+}
+
 /// One that is heard again is asked for no more.
 #[test]
 fn a_device_that_is_heard_again_is_not_asked_for_after_expiry() {
@@ -3815,8 +3956,8 @@ fn a_device_that_is_heard_again_is_not_asked_for_after_expiry() {
     seg.handle(sa("10.0.1.7"), &announcement(120)).unwrap();
     assert!(asked_at(&seg, t0, 91.0) > 0);
     seg.expire(t0 + Duration::from_secs(121));
-    assert_eq!(seg.state.borrow().tracker.lingering.len(), 1);
+    assert_eq!(seg.state.borrow().tracker.discovered.lingering_len(), 1);
     seg.handle(sa("10.0.1.7"), &announcement(120)).unwrap();
-    assert!(seg.state.borrow().tracker.lingering.is_empty());
+    assert_eq!(seg.state.borrow().tracker.discovered.lingering_len(), 0);
     assert_eq!(seg.devices().len(), 1);
 }
