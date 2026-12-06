@@ -3,7 +3,7 @@
 devices in, and how long one more device takes to be reflected, with n already
 there.
 
-    bench.py [--own-address] [--unicast] [--offlink] [--listen MODE] DAEMON N [N ...]
+    bench.py [--singleton] [--no-refresh] [--own-address] [--unicast] [--offlink] [--listen MODE] DAEMON N [N ...]
 
 For each N, a fresh daemon is given N devices, announced at 500 packets a
 second on one interface of a segment of two, and the other is listened to.
@@ -20,6 +20,20 @@ It prints a line of JSON for each N:
     latency_median_us, latency_p90_us
                          how long one more device took to be heard on the other
                          interface, with N there already
+
+With --singleton the Ns, which must grow, are steps of one daemon and not a daemon each:
+it is given the devices up to the first N and measured, then those up to the next on top
+of them, and so on, so that what is measured is of the same daemon as it grows and not of
+a new one each time, which its tables have grown to a different place in. Each line is as
+above, but for the devices added since the line before: the CPU and what each costs
+(`per_device_b` is of all that is there, those it was asked after included), and
+`ready_s` is that of the first.
+
+The devices announce once and never answer a question, so a daemon that asks them to
+answer again, as it does, goes on asking, and more and more of them the longer it runs.
+With --no-refresh it is told not to (`RefreshBefore=0` and `RefreshAfterExpiry=0`), to
+measure what holding the devices costs and not what asking about devices that do not
+answer does.
 
 With --unicast each device is announced to the daemon's own address and not to
 the group (it needs --own-address), and --listen MODE is what `[Interface] IPv4=`
@@ -68,6 +82,7 @@ OWN_ADDRESS = os.environ.get("BENCH_OWN_ADDRESS") == "1"
 UNICAST = os.environ.get("BENCH_UNICAST") == "1"
 LISTEN = os.environ.get("BENCH_LISTEN", "multicast")
 OFFLINK = os.environ.get("BENCH_OFFLINK") == "1"
+NO_REFRESH = os.environ.get("BENCH_NO_REFRESH") == "1"
 
 
 def offlink_addr(i):
@@ -278,19 +293,20 @@ def wait_for(listener, names, timeout):
     return False
 
 
-def run_once(daemon, n, probes, rundir):
+def run_once(daemon, ns, probes, rundir):
     resource.setrlimit(resource.RLIMIT_NOFILE, (resource.getrlimit(resource.RLIMIT_NOFILE)[1],) * 2)
     conf = os.path.join(rundir, "mdnsd.conf")
     with open(conf, "w") as f:
         # Room for all that is announced: N, the devices that show it is ready, and those that are probed.
-        room = n + READY_TRIES + probes
-        f.write(f"[Interface]\nIPv4={LISTEN}\nIPv6=off\nMaxDevices={room}\n[Ipc]\nSocket={rundir}/mdnsd.sock\n[Segment]\nName=bench\nInterfaces=mdns-a,mdns-b\n")
+        room = ns[-1] + READY_TRIES + probes * len(ns)
+        refresh = "RefreshBefore=0\nRefreshAfterExpiry=0\n" if NO_REFRESH else ""
+        f.write(f"[Interface]\nIPv4={LISTEN}\nIPv6=off\nMaxDevices={room}\n{refresh}[Ipc]\nSocket={rundir}/mdnsd.sock\n[Segment]\nName=bench\nInterfaces=mdns-a,mdns-b\n")
     for iface in ("mdns-a", "mdns-b", "fuzz-a", "fuzz-b"):
         sh("ip", "link", "del", iface, check=False)
     sh("ip", "link", "add", "mdns-a", "type", "veth", "peer", "name", "fuzz-a")
     sh("ip", "link", "add", "mdns-b", "type", "veth", "peer", "name", "fuzz-b")
     env = dict(os.environ, BENCH_STAGE="router", BENCH_OWN_ADDRESS="1" if OWN_ADDRESS else "0")
-    say(f"n={n}: starting the daemon")
+    say(f"n={ns[0]}{''.join(f', {n}' for n in ns[1:])}: starting the daemon")
     proc = subprocess.Popen(["unshare", "-n", "--", sys.executable, ME, conf, daemon], env=env)
     ours = os.readlink("/proc/self/ns/net")
     for _ in range(400):
@@ -306,7 +322,7 @@ def run_once(daemon, n, probes, rundir):
     if OWN_ADDRESS and OFFLINK:
         batch = "".join(f"addr add 192.168.77.{k}/24 dev fuzz-a\n" for k in range(1, 251))
     elif OWN_ADDRESS:
-        wanted = list(range(n)) + list(range(9000, 9000 + READY_TRIES)) + list(range(100000, 100000 + probes))
+        wanted = list(range(ns[-1])) + list(range(9000, 9000 + READY_TRIES)) + list(range(100000, 100000 + probes * len(ns)))
         batch = "".join(f"addr add {device_addr(i)}/16 dev fuzz-a\n" for i in wanted)
     else:
         batch = "".join(f"addr add 10.0.1.{100 + k}/24 dev fuzz-a\n" for k in range(SENDERS))
@@ -316,7 +332,7 @@ def run_once(daemon, n, probes, rundir):
     listener = Listener()
     listener.start()
     try:
-        return measure(proc, listener, Senders(), n, probes)
+        return measure(proc, listener, Senders(), ns, probes)
     finally:
         listener.stop = True
         proc.terminate()
@@ -326,7 +342,8 @@ def run_once(daemon, n, probes, rundir):
             proc.kill()
 
 
-def measure(proc, listener, socks, n, probes):
+def measure(proc, listener, socks, ns, probes):
+    """Print a line of results for each of `ns`, the devices announced up to it being those there."""
     # Ready when a device is reflected.
     ready, started = False, time.perf_counter()
     for k in range(READY_TRIES):
@@ -336,74 +353,84 @@ def measure(proc, listener, socks, n, probes):
             break
     ready_s = time.perf_counter() - started
     if not ready:
-        return {"n": n, "error": "the daemon reflected nothing in 60s"}
+        print(json.dumps({"n": ns[0], "error": "the daemon reflected nothing in 60s"}), flush=True)
+        return
     say(f"ready after {ready_s:.1f}s")
     time.sleep(1.0)
     listener.seen.clear()
 
     pid = proc.pid
-    # What an idle daemon uses.
-    idle0, t0 = cpu_ns(pid), time.perf_counter()
-    time.sleep(2.0)
-    idle_rate = (cpu_ns(pid) - idle0) / (time.perf_counter() - t0)
     base = status(pid, "RssAnon")
+    have = 0
+    for step, n in enumerate(ns):
+        # What an idle daemon uses, as it is now.
+        idle0, t0 = cpu_ns(pid), time.perf_counter()
+        time.sleep(2.0)
+        idle_rate = (cpu_ns(pid) - idle0) / (time.perf_counter() - t0)
 
-    say("filling")
-    # Fill to n.
-    cpu0, t0 = cpu_ns(pid), time.perf_counter()
-    for i in range(n):
-        socks.announce(i)
-        if i % 10 == 9:
-            time.sleep(10 / RATE)
-    missing = [f"h{i}.local" for i in range(n)]
-    ok = wait_for(listener, missing, 30)
-    time.sleep(0.5)
-    fill_s = time.perf_counter() - t0 - 0.5
-    cpu = cpu_ns(pid) - cpu0 - idle_rate * (time.perf_counter() - t0)
-    reflected = sum(1 for m in missing if m in listener.seen)
-    time.sleep(1.0)
-    rss = status(pid, "RssAnon")
+        say(f"filling to {n}")
+        # Fill to n.
+        cpu0, t0 = cpu_ns(pid), time.perf_counter()
+        for i in range(have, n):
+            socks.announce(i)
+            if (i - have) % 10 == 9:
+                time.sleep(10 / RATE)
+        missing = [f"h{i}.local" for i in range(have, n)]
+        ok = wait_for(listener, missing, 30)
+        time.sleep(0.5)
+        fill_s = time.perf_counter() - t0 - 0.5
+        cpu = cpu_ns(pid) - cpu0 - idle_rate * (time.perf_counter() - t0)
+        reflected = sum(1 for m in missing if m in listener.seen)
+        time.sleep(1.0)
+        rss = status(pid, "RssAnon")
+        added = n - have
+        # What was asked after before is there too.
+        there = n + probes * step
 
-    say(f"filled: {reflected} of {n} reflected; probing")
-    # One more, a few times, apart.
-    lat = []
-    for k in range(probes):
-        host = f"h{100000 + k}"
-        i = 100000 + k
-        t = time.perf_counter()
-        socks.announce(i)
-        if wait_for(listener, [f"{host}.local"], 5):
-            lat.append((listener.seen[f"{host}.local"] - t) * 1e6)
-        time.sleep(0.15)
+        say(f"filled: {reflected} of {added} reflected; probing")
+        # One more, a few times, apart.
+        lat = []
+        for k in range(probes):
+            i = 100000 + step * probes + k
+            host = f"h{i}"
+            t = time.perf_counter()
+            socks.announce(i)
+            if wait_for(listener, [f"{host}.local"], 5):
+                lat.append((listener.seen[f"{host}.local"] - t) * 1e6)
+            time.sleep(0.15)
+        have = n
 
+        print(json.dumps({
+            "n": n,
+            "ready_s": round(ready_s, 1) if step == 0 else None,
+            "reflected": reflected,
+            "anon_kb_idle": base,
+            "anon_kb": rss,
+            "per_device_b": (rss - base) * 1024 / there if there else None,
+            "cpu_ms": cpu / 1e6,
+            "cpu_us_per_device": cpu / 1e3 / added if added else None,
+            "fill_s": fill_s,
+            "latency_median_us": statistics.median(lat) if lat else None,
+            "latency_p90_us": sorted(lat)[int(len(lat) * 0.9) - 1] if len(lat) >= 5 else None,
+            "latency_samples": len(lat),
+        }), flush=True)
     say("stopping")
-    return {
-        "n": n,
-        "ready_s": round(ready_s, 1),
-        "reflected": reflected,
-        "anon_kb_idle": base,
-        "anon_kb": rss,
-        "per_device_b": (rss - base) * 1024 / n if n else None,
-        "cpu_ms": cpu / 1e6,
-        "cpu_us_per_device": cpu / 1e3 / n if n else None,
-        "fill_s": fill_s,
-        "latency_median_us": statistics.median(lat) if lat else None,
-        "latency_p90_us": sorted(lat)[int(len(lat) * 0.9) - 1] if len(lat) >= 5 else None,
-        "latency_samples": len(lat),
-    }
 
 
 def main():
-    args = [a for a in sys.argv[1:] if a not in ("--own-address", "--unicast", "--offlink")]
+    args = [a for a in sys.argv[1:] if a not in ("--singleton", "--no-refresh", "--own-address", "--unicast", "--offlink")]
     if "--listen" in args:
         at = args.index("--listen")
         del args[at:at + 2]
     daemon, ns = args[0], [int(a) for a in args[1:]]
     rundir = tempfile.mkdtemp(prefix="mdnsd-bench-", dir=os.environ.get("TMPDIR", "/tmp"))
-    results = []
+    if "--singleton" in sys.argv:
+        if ns != sorted(set(ns)):
+            sys.exit("--singleton needs Ns that grow")
+        run_once(daemon, ns, 20, rundir)
+        return
     for n in ns:
-        results.append(run_once(daemon, n, 20, rundir))
-        print(json.dumps(results[-1]), flush=True)
+        run_once(daemon, [n], 20, rundir)
 
 
 if STAGE == "router":
@@ -413,6 +440,7 @@ elif STAGE == "":
     os.environ["BENCH_OWN_ADDRESS"] = "1" if "--own-address" in sys.argv else "0"
     os.environ["BENCH_UNICAST"] = "1" if ("--unicast" in sys.argv or "--offlink" in sys.argv) else "0"
     os.environ["BENCH_OFFLINK"] = "1" if "--offlink" in sys.argv else "0"
+    os.environ["BENCH_NO_REFRESH"] = "1" if "--no-refresh" in sys.argv else "0"
     if "--listen" in sys.argv:
         os.environ["BENCH_LISTEN"] = sys.argv[sys.argv.index("--listen") + 1]
     os.execvp("unshare", ["unshare", "-r", "-n", "--", sys.executable, ME, *sys.argv[1:]])
