@@ -1249,6 +1249,19 @@ class Reverse(Case):
         d.settle()
         self.assertTrue(hb.wait(goodbye("50.1.9.10.in-addr.arpa", PTR), 5, since=mark), "it was not withdrawn")
 
+    def test_the_host_the_daemon_runs_on_is_named_by_its_address_too(self):
+        la, lb = self.two_links()
+        ha = la.hearer()
+        d = self.lab.daemon(conf("[Advertise]\nHostname=router.local\nInterface=ra\n[Segment]\nName=s\nInterfaces=ra,rb\n"))
+        d.settle()
+        self.assertTrue(ha.wait(alive("1.1.9.10.in-addr.arpa", PTR, "router.local"), 5), "it was not announced\n" + self.logs(d))
+        answer = self.legacy(la, "1.1.9.10.in-addr.arpa")
+        self.assertTrue(answer, "a resolver that is not mDNS was not answered")
+        self.assertEqual([(r.type, r.data) for r in answer.records if r.name.lower() == "1.1.9.10.in-addr.arpa"], [(PTR, "router.local")])
+        self.assertTrue(all(r.ttl <= 10 for r in answer.records), "the TTL of an answer to such a resolver is at most ten seconds")
+        # Where it is not told to advertise, it is not named.
+        self.assertFalse(self.legacy(lb, "1.2.9.10.in-addr.arpa", wait=1.5))
+
 
 class Limits(Case):
     """What the devices of one network can do to the others. An interface remembers at most

@@ -142,7 +142,9 @@ means
 .IP
 Each interface is told all of the addresses this host has on it, of the
 families listened to, link-local ones too: an A record for each IPv4 address
-and an AAAA record for each IPv6 one.
+and an AAAA record for each IPv6 one, and for each address its reverse mapping
+(\fB1.0.0.10.in\-addr.arpa\fR for 10.0.0.1), a PTR record that names the host, so
+that a lookup of the address finds the name.
 An interface that has no address of a family is skipped, with a message in
 the log.
 The addresses are read again whenever they change.

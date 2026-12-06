@@ -331,6 +331,19 @@ class Legacy(Case):
         self.assertIn('"ver=1"', txt[0][4])
 
 
+    def test_it_says_what_the_host_it_runs_on_is_called_by_its_address(self):
+        # Of a device that was reflected, only if it announced a reverse mapping, which python-zeroconf does
+        # not: this is the daemon's own host, which does.
+        publisher_host, _ = self.two_networks()
+        self.daemon(SEGMENT + Advertiser.ADVERTISE)
+        time.sleep(2)
+        got = until(lambda: self.answers(publisher_host, "-x", "10.9.1.1", server="10.9.1.1") or None, 15)
+        self.assertTrue(got, "no answer to a reverse lookup of the daemon's own address")
+        self.assertEqual([(r[3], r[4]) for r in got], [("PTR", "router.local.")])
+        for owner, ttl, cls, kind, data in got:
+            self.assertLessEqual(int(ttl), 10, "the TTL of an answer to a legacy resolver is at most ten seconds")
+
+
 class Oddities(Case):
     """What a device may call itself and say, which an encoder or a decoder is apt to get wrong."""
 

@@ -1532,6 +1532,12 @@ impl Interface {
         }
         let mut device = Device { hostname: Some(name.clone()), ..Device::default() };
         device.add_addrs(addrs);
+        // Each of its addresses is named by the host too (`1.0.0.10.in-addr.arpa`), so that a
+        // lookup of the address finds the name, as one does for a host that announces one.
+        let mut reverse: Vec<IpAddr> = device.addresses.iter().map(|address| address.ip).collect();
+        reverse.sort_unstable();
+        reverse.dedup();
+        device.reverse = reverse.into();
         // Each is of an instance named for the host, as Avahi's %h is.
         let label = name.split('.').next().unwrap_or(name);
         device.services = services

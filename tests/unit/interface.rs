@@ -2679,6 +2679,30 @@ fn the_longest_name_and_services_the_configuration_takes_are_announced() {
     assert!(announced.encode().is_ok());
 }
 
+/// The host the daemon runs on is named by each of its addresses too, as a host that announces
+/// a reverse mapping is, and not by one that it no longer has.
+#[test]
+fn the_host_it_runs_on_is_named_by_each_of_its_addresses() {
+    let config = crate::config::Config::parse("[Advertise]\nHostname=router.local\n[Segment]\nName=s\nInterfaces=a").unwrap();
+    let (seg, rx) = wired();
+    let named = |m: &Message, addr: &str| m.records().find(|r| r.name == crate::codec::reverse_name(ip(addr))).cloned();
+
+    seg.advertise(&config.advertise[0], &[ip("10.0.0.5"), ip("fd00::5")]);
+    let first = recv(&rx).expect("announced");
+    for addr in ["10.0.0.5", "fd00::5"] {
+        let r = named(&first, addr).unwrap_or_else(|| panic!("{addr} is not named: {first:?}"));
+        assert_eq!((r.ttl > 0, r.cache_flush, r.data), (true, true, RData::Ptr("router.local".into())), "{addr}");
+    }
+
+    // An address that goes takes its name with it.
+    seg.advertise(&config.advertise[0], &[ip("10.0.0.5")]);
+    let mut gone = None;
+    while let Some(m) = recv(&rx) {
+        gone = gone.or(named(&m, "fd00::5").filter(|r| r.ttl == 0));
+    }
+    assert!(gone.is_some(), "the name of an address that went was not withdrawn");
+}
+
 /// `tv.local` saying goodbye to its address.
 fn tv_leaves(seg: &Interface) {
     hear(seg, "10.0.1.5", vec![record("tv.local".into(), true, 0, RData::A(ip("10.0.1.5").to_string().parse().unwrap()))]);

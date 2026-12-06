@@ -121,7 +121,10 @@ the daemon also announces and answers for its own name, for example
 the way Avahi does for the host it runs on.
 On each interface it publishes the address of this host on that interface (an
 A record with the primary IPv4 address, an AAAA record with the link-local
-IPv6 address), read once at startup.
+IPv6 address), read once at startup, and the reverse mapping of each address
+(a PTR record from
+.BR 1.0.0.10.in\-addr.arpa ,
+say, to the name), so that a lookup of an address finds it.
 The name is handled exactly like a reflected device that has no services: it
 is announced (and re-announced like one, at 80% of its
 .BR TTL= ),
