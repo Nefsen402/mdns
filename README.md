@@ -71,6 +71,21 @@ Interfaces=eno0,eno1
 Untrusted=eno1
 ```
 
+A network that is not trusted can also be given a smaller share. Each interface
+remembers at most `MaxDevices=` devices (1024 by default), and only what it
+remembers is reflected onto the others, so a host that invents devices fills
+its own network's list, and shows the others no more than that:
+```ini
+[Segment]
+Name=iot
+Interfaces=br0,iot
+Untrusted=iot
+
+[Interface]
+Name=iot
+MaxDevices=64
+```
+
 A segment reflects between every pair of its interfaces, so these four all see
 each other:
 ```ini

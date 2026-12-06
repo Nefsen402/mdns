@@ -535,6 +535,12 @@ addresses as it likes.
 .B MaxDevices=
 How many devices the interface remembers at most; a host beyond that is not
 learned of, until room is made by one that expires or says goodbye.
+Only what an interface remembers is reflected onto the other interfaces of its
+segments, so this is also the most that it can show them: a host that invents
+devices fills this interface's list, and no other's, and no more of them are shown
+elsewhere than the limit.
+Each interface has a limit of its own, so a lower one for an untrusted network
+bounds what a misbehaving host there can make the others show.
 Default
 .BR 1024 ,
 which a sleep proxy or Thread border router speaking for several hosts does not

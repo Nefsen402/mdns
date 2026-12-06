@@ -147,7 +147,9 @@ service types and instance names, SRV port 0, and addresses no device can be
 reached at.
 Each interface remembers at most 1024 devices (\fBMaxDevices=\fR in
 .BR mdnsd.conf (5)),
-and at most 64 services a device (\fBMaxServices=\fR).
+which is also the most it can show the others, as only what it remembers is
+reflected, and at most 64 services a device (\fBMaxServices=\fR).
+A host that invents devices fills the list of its own interface only.
 A reflected device is announced when it appears or changes, twice, a second
 apart, and with goodbye packets when it goes.
 Unchanged, it is not announced again: whoever still wants its records asks for
