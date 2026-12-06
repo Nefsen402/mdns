@@ -1114,6 +1114,31 @@ class Neighbours(Case):
         d.settle()
         self.assertTrue(not d.host("s", "tv.local")[0]["neighbour_addresses"], d.host("s", "tv.local"))
 
+    @unittest.skipIf(FREEBSD, "not yet tried with a device that speaks IPv6")
+    def test_an_address_the_neighbour_table_gave_is_announced_on_another_interface_with_the_devices_ttl_and_withdrawn_with_its_entry(self):
+        la = self.v6_link()
+        lb = self.lab.link("rb", "10.9.2.1/24", "10.9.2.2/24")
+        hb = lb.hearer()
+        d = self.lab.daemon(conf("[Segment]\nName=s\nInterfaces=ra,rb\n", ipv6=True))
+        mac = "02:00:00:00:00:50"
+        la.neighbour("fd00:9::50", mac)
+        la.neighbour("10.9.1.50", mac)
+        # The device announces an IPv4 address, whose TTL is the one it gives its addresses, and only a
+        # link-local IPv6 one: the routable one is what the router's table has for it.
+        la.device("10.9.1.50").multicast(response(a("tv.local", "10.9.1.50", 90), aaaa("tv.local", "fe80::50", 90),
+                                                  srv("TV._http._tcp.local", 80, "tv.local"), ptr("_http._tcp.local", "TV._http._tcp.local")))
+        heard = hb.wait(alive("tv.local", AAAA, "fd00:9::50"))
+        self.assertTrue(heard, "it was not announced on the other interface\n" + self.logs(d))
+        # The table gives it no time of its own: it is announced for as long as the device's addresses are.
+        ttl = next(r.ttl for r in heard.message.records if r.name.lower() == "tv.local" and r.type == AAAA and r.data == "fd00:9::50")
+        self.assertEqual(ttl, 90, "the TTL the device announced its addresses with")
+        # The entry goes: it is withdrawn there, with a goodbye, at once and not when the TTL ends.
+        mark = hb.count()
+        la.forget_neighbour("fd00:9::50")
+        d.settle()
+        self.assertTrue(hb.wait(goodbye("tv.local", AAAA, "fd00:9::50"), 5, since=mark), "it was not withdrawn\n" + self.logs(d))
+        self.assertTrue(hb.none(lambda h: h.message.has("tv.local", A, "10.9.1.50", goodbye=True), since=mark), "the device itself was")
+
     def v6_link(self):
         """A link with IPv6 on both ends, a device's far end of it and the router's."""
         la = self.lab.link("ra", "10.9.1.1/24", "10.9.1.2/24")
