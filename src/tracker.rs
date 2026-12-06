@@ -854,10 +854,10 @@ pub(crate) struct Devices {
     /// Each name a device answers for, and the device, by the hash of the name:
     /// its hostname among them.
     by_name: Multi,
-    /// Every device, by the hash of the address that first described it: what
-    /// finds one with no hostname, and what a sender may describe only so
-    /// many of.
-    by_from: Multi,
+    /// The device with no hostname that was first heard from each address (there
+    /// is one at most): what finds it, however many others that address
+    /// described, which a table of all of them would be read through.
+    nameless: HashMap<IpAddr, Id>,
     /// The devices with a service whose host is not known yet (a bare browse
     /// answer): the ones to look at when it is, rather than all of them.
     unresolved: HashSet<Id>,
@@ -929,12 +929,7 @@ impl Devices {
 
     /// The device with no hostname that was first heard from `from`.
     pub fn find_nameless(&self, from: &IpAddr) -> Option<Id> {
-        let hash = hash_addr(&self.hasher, from);
-        let first = |id: &Id| {
-            let entry = self.table.get(*id);
-            entry.device.borrow().hostname.is_none() && entry.from == *from
-        };
-        self.by_from.under(hash).find(first)
+        self.nameless.get(from).copied()
     }
 
     /// Keep a device that is not here yet, and no other with its hostname if
@@ -943,12 +938,15 @@ impl Devices {
     /// nothing for what they held.
     pub fn create(&mut self, entry: Entry) -> Id {
         debug_assert!(entry.device.borrow().hostname.as_deref().is_none_or(|host| !self.contains_host(host)), "a hostname is had once");
-        let from = hash_addr(&self.hasher, &entry.from);
+        let from = entry.from;
         let host = entry.device.borrow().hostname.as_deref().map(|host| hash_name(&self.hasher, host));
         let id = self.table.insert(entry);
-        self.by_from.add(from, id);
-        if let Some(host) = host {
-            self.by_name.add(host, id);
+        match host {
+            Some(host) => self.by_name.add(host, id),
+            None => {
+                let other = self.nameless.insert(from, id);
+                debug_assert!(other.is_none(), "one with no hostname per address");
+            }
         }
         id
     }
@@ -961,7 +959,9 @@ impl Devices {
         let entry = self.table.remove(id);
         self.by_addr.move_between(id, &held.addrs, &[]);
         self.by_name.move_between(id, &held.names, &[]);
-        self.by_from.remove(hash_addr(&self.hasher, &entry.from), id);
+        if self.nameless.get(&entry.from) == Some(&id) {
+            self.nameless.remove(&entry.from);
+        }
         if let Some(host) = entry.device.borrow().hostname.as_deref() {
             self.lingering.remove(hash_name(&self.hasher, host), id);
         }
@@ -996,9 +996,7 @@ impl Devices {
         entry.lingering = true;
         entry.expires = until;
         entry.addr_expires.clear();
-        let from = hash_addr(&self.hasher, &entry.from);
         let host = entry.device.borrow().hostname.as_deref().map(|host| hash_name(&self.hasher, host));
-        self.by_from.remove(from, id);
         if let Some(host) = host {
             self.lingering.add(host, id);
         }
@@ -1079,6 +1077,10 @@ impl Devices {
         let now = self.indexed(entry);
         self.by_addr.move_between(id, &was.addrs, &now.addrs);
         self.by_name.move_between(id, &was.names, &now.names);
+        // One that has a hostname now is not the one with none.
+        if (entry.lingering || entry.device.borrow().hostname.is_some()) && self.nameless.get(&entry.from) == Some(&id) {
+            self.nameless.remove(&entry.from);
+        }
         if !entry.lingering && entry.device.borrow().services.iter().any(|s| s.target().is_none()) {
             self.unresolved.insert(id);
         } else {
@@ -1166,7 +1168,7 @@ impl Devices {
     #[cfg(test)]
     pub fn check(&self) {
         self.table.check();
-        let (mut addrs, mut names, mut unresolved, mut froms, mut refreshed) = (0, 0, 0, 0, 0);
+        let (mut addrs, mut names, mut unresolved, mut froms, mut nameless, mut refreshed) = (0, 0, 0, 0, 0, 0);
         for id in self.table.ids() {
             let entry = self.table.get(id);
             if entry.lingering {
@@ -1192,10 +1194,12 @@ impl Devices {
                 assert!(self.ids_with_addr(&addr).any(|found| found == id), "{addr} finds it");
             }
             froms += 1;
-            assert!(self.by_from.holds(hash_addr(&self.hasher, &entry.from), id), "by where from: {entry:?}");
             match entry.device.borrow().hostname.as_deref() {
                 Some(host) => assert_eq!(self.find_host(host), Some(id), "a hostname is had once: {entry:?}"),
-                None => assert_eq!(self.find_nameless(&entry.from), Some(id), "one with no hostname per address: {entry:?}"),
+                None => {
+                    assert_eq!(self.find_nameless(&entry.from), Some(id), "one with no hostname per address: {entry:?}");
+                    nameless += 1;
+                }
             }
             assert!(self.by_soonest.contains(&(entry.next_expiry(), id)), "by when it runs out: {entry:?}");
             if let Some(at) = self.refresh_at(entry) {
@@ -1204,7 +1208,7 @@ impl Devices {
             }
         }
         assert_eq!((self.by_addr.pairs, self.by_name.pairs, self.unresolved.len()), (addrs, names, unresolved));
-        assert_eq!((self.by_from.pairs, self.by_soonest.len(), self.by_refresh.len()), (froms, self.table.len(), refreshed));
+        assert_eq!((self.nameless.len(), self.by_soonest.len(), self.by_refresh.len()), (nameless, self.table.len(), refreshed));
         assert_eq!(self.lingering.pairs, self.table.len() - froms);
     }
 
