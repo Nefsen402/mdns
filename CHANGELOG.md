@@ -1,0 +1,31 @@
+# Changelog
+
+## 1.0.1
+
+#### Changed
+
+- `RefreshAfterExpiry=` now works per address. Each announced address that runs
+  out is asked for the span after its own expiry, on the same doubling waits as
+  before, even while the device's other records live on. Addresses learned from
+  the neighbour table are not, and none is asked for once the device is heard
+  again, from any address, as it may have moved.
+
+#### Fixes
+
+- The reverse mappings (`in-addr.arpa`, `ip6.arpa`) of the host's own
+  `[Advertise]` addresses are announced, as those of other devices are.
+- A goodbye is said a second time, a second after the first, as a change is, so
+  that one lost on the way does not leave an address or a device listed until
+  its TTL ends.
+- A name made through more compression pointers than it has labels is refused.
+- A sign of life from a device no longer shortens an address's lifetime.
+
+#### Performance
+
+- Devices due to be asked again are read from a time-ordered table, so an upkeep
+  with none due costs the same however many devices there are (0.4 us at 10000
+  devices, from 25 us).
+
+## 1.0.0
+
+First release.

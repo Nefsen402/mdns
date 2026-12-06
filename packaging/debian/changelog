@@ -1,3 +1,14 @@
+mdnsd (1.0.1-1) unstable; urgency=medium
+
+  * An address that ran out is asked for still (RefreshAfterExpiry=), each
+    on its own time, until the device is heard again.
+  * The host's own addresses are announced with their reverse mappings.
+  * A goodbye is said a second time, in case it was lost.
+  * A name made through too many pointers is refused.
+  * An address is no longer cut short by a sign of life from its device.
+
+ -- Alexander Orzechowski <alex@ozal.ski>  Sun, 06 Dec 2026 00:10:03 -0500
+
 mdnsd (1.0.0-1) unstable; urgency=medium
 
   * Initial package.
