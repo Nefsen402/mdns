@@ -1586,6 +1586,33 @@ class Timers(Case):
         d.settle()
         self.assertEqual([x["addresses"] for x in d.host("s", "dev.local")], [["10.9.1.51"]], d.devices("s"))
 
+    def test_a_device_that_answers_only_which_types_there_are_keeps_what_it_announced_for(self):
+        """What it says of the types is a sign of life, and says nothing of its address: that is
+        no reason to cut short what the address was announced for, which it did, to the least a
+        device lives, from then (and none at all where that is nothing)."""
+        for extra in ("", "MinimumLifetime=0\n"):
+            with self.subTest(interface=extra or "the default"):
+                lab = Lab(BINARY, CTL)
+                try:
+                    la = lab.link("ra", "10.9.1.1/24", "10.9.1.2/24")
+                    lb = lab.link("rb", "10.9.2.1/24", "10.9.2.2/24")
+                    hb = lb.hearer()
+                    d = lab.daemon(conf("[Interface]\n" + extra + "[Segment]\nName=s\nInterfaces=ra,rb\n"))
+                    dev = la.device("10.9.1.50")
+                    dev.multicast(announcement("dev", "10.9.1.50", "Dev", ttl=120))
+                    self.assertTrue(hb.wait(alive("dev.local", A), 5), "not reflected")
+                    mark = hb.count()
+                    dev.multicast(response(ptr("_services._dns-sd._udp.local", "_http._tcp.local", 4500)))
+                    d.settle()
+                    self.assertTrue(d.host("s", "dev.local"), "gone at once")
+                    self.assertTrue(hb.none(goodbye("dev.local", A), since=mark), "withdrawn at once")
+                    # It was announced for 120 seconds, and nothing since has said otherwise.
+                    d.advance(100)
+                    listed = d.host("s", "dev.local")
+                    self.assertEqual([x["addresses"] for x in listed], [["10.9.1.50"]], "its address ran out before the 120 seconds it was announced for")
+                finally:
+                    lab.close()
+
 
 if __name__ == "__main__":
     unittest.main()

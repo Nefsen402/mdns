@@ -643,13 +643,18 @@ impl Entry {
         (at < soonest).then_some(at)
     }
 
-    /// Renew those of `addrs` it has, each for its TTL in `ttls` (none if it
-    /// did not say) but at least `floor` from `now`, and forget when the
-    /// addresses it no longer has run out.
+    /// Renew those of `addrs` it has, each for its TTL in `ttls` but at least
+    /// `floor` from `now`, and forget when the addresses it no longer has run
+    /// out. One whose TTL is not said is only heard of: it is kept for `floor`
+    /// at least, but not cut short of what it had been announced for.
     pub fn renew_addrs(&mut self, addrs: &[IpAddr], ttls: &HashMap<IpAddr, u32>, now: Instant, floor: Duration) {
         for addr in addrs.iter().filter(|a| self.device.borrow().has_addr(a)) {
-            let ttl = Duration::from_secs(ttls.get(addr).copied().unwrap_or(0).into());
-            self.addr_expires.insert(*addr, now + ttl.max(floor));
+            let said = ttls.get(addr).copied();
+            let mut until = now + Duration::from_secs(said.unwrap_or(0).into()).max(floor);
+            if said.is_none() {
+                until = until.max(self.addr_expires.get(addr).copied().unwrap_or(until));
+            }
+            self.addr_expires.insert(*addr, until);
         }
         let device = self.device.borrow();
         self.addr_expires.retain(|addr, _| device.has_addr(addr));

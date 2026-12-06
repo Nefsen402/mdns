@@ -160,3 +160,23 @@ fn an_event_says_what_a_device_was_and_what_it_is() {
     assert_eq!(went.borrow().addrs().count(), 2, "gone as it was");
     assert!(went.is(&came));
 }
+
+/// A response that says nothing of an address, only that the device that has it is there (the
+/// answer to which types there are), keeps what the address was announced for: it does not
+/// give it the least a device lives for, from now, which is less than it had, or none.
+#[test]
+fn a_sign_of_life_does_not_cut_short_what_an_address_was_announced_for() {
+    for floor in [Duration::ZERO, Duration::from_secs(60)] {
+        let mut tracker = Tracker { min_lifetime: floor, ..Tracker::default() };
+        let start = Instant::now();
+        let src = "10.0.1.5".parse().unwrap();
+        tracker.track(src, start, Some(&message(true, vec![a("tv.local", "10.0.1.5", 120)])));
+        let id = tracker.discovered.find_host("tv.local").unwrap();
+        let announced = tracker.discovered.get(id).soonest();
+
+        let types = record("_services._dns-sd._udp.local", 4500, RData::Ptr("_http._tcp.local".into()));
+        tracker.track(src, start + Duration::from_secs(1), Some(&message(true, vec![types])));
+        let id = tracker.discovered.find_host("tv.local").expect("the device is still known");
+        assert!(tracker.discovered.get(id).soonest() >= announced, "floor {floor:?}: the address runs out sooner than announced");
+    }
+}
