@@ -30,7 +30,9 @@ startup will probe every device on the network. Many devices don't respond to
 probes however, so the daemon also asks each network the questions that clients
 on its other networks ask, once each by default (see `ForwardQuestions=` in
 `mdnsd.conf(5)`). When a device is about to expire, the daemon asks the device
-to advertise again, so the daemon can refresh its cache.
+to advertise again, so the daemon can refresh its cache, and goes on asking at
+the addresses that have run out for a while (`RefreshAfterExpiry=`), in case of
+network instability such as the microwave turning on for a 2.4Ghz IoT device.
 
 Since the daemon learns every device on a network, scripts can ask the daemon
 directly for what it learned using the `mdnsctl` utility. Look at the man pages

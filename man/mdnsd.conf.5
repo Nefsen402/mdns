@@ -644,9 +644,9 @@ quarters of the way through: one that lives for 20 seconds is asked at 15, and
 is not asked the moment it is heard, nor over and over.
 A device that does not answer is asked again after a quarter of the margin
 (at least five seconds), and then after twice that, and four times, and so on,
-doubling each time, until it expires (or, with
-.BR RefreshAfterExpiry= ,
-for longer).
+doubling each time, until it expires (and, for an address that ran out, for
+longer: see
+.BR RefreshAfterExpiry= ).
 .IP
 Devices that go to sleep on battery may ignore questions, and what they
 announced runs out as its TTL says: set
@@ -655,8 +655,8 @@ to keep them listed for longer, at the cost that a device that really vanishes
 stays listed, and announced to the other networks, for up to that long.
 .TP
 .B RefreshAfterExpiry=
-Go on asking a device that has run out to answer again for this long after it did,
-as a time span like
+Go on asking a device for an address of it that has run out, for this long after
+it did, as a time span like
 .BR MinimumLifetime= .
 Default
 .BR 1h ;
@@ -665,18 +665,25 @@ or
 .B off
 turns it off.
 A device can drop off the network for a while at the wrong moment, as when
-its wireless link is interrupted just as its records are about to run out, or an
-access point or switch restarts. It is otherwise forgotten, and not found again
-until it announces itself or the next probe.
+its wireless link is interrupted just as its records are about to run out, an
+access point or switch restarts, or it does not answer from one of its
+addresses. The address is otherwise forgotten, and not found again until the
+device announces itself or the next probe.
 With this, a device that was being asked to answer again
 .RB ( RefreshBefore= )
-and has a hostname is still asked for the same records after it expires, the
-wait between questions doubling each time as before it did, and sent to the
-group (the first question of all, if it comes only now, goes to its address).
-The device is expired all the same (it is no longer shown, nor reflected on
-other networks); if it answers, it is heard as a new device and no longer asked
-for.
-It is not asked for after it said goodbye, nor where
+and has a hostname is still asked for the same records after each address of it
+that it announced has run out, each address for this long after its own
+time: the wait between questions goes on doubling as it did before the address
+ran out, from when it did however late that is noticed, and the questions that
+go to an address, every other one as before, go to the addresses that have run
+out in turn; the rest go to the group.
+The address is no longer the device's (it is not shown, nor reflected on other
+networks), and a device whose records run out while one is still asked for is
+no longer shown either, but is asked for until the last of them is given up on.
+Addresses learned from the neighbour table are not asked for: they are what the table has, and are gone with its entry.
+None is asked for once the device is heard again, from any address, for it may
+have moved and is not to be asked for what it had; nor after it said goodbye,
+nor where
 .B RefreshBefore=
 is off (but for a watch), and not across a restart.
 .TP

@@ -58,6 +58,10 @@ A device whose last address has run out is kept, with its other records, but
 it cannot be reached and is not shown on other interfaces; the questions it
 answered are forgotten, so that the next asks again.
 A goodbye packet (TTL 0) removes it immediately.
+An address that has run out is asked for still for a while, in case the device
+only does not answer from it, unless the device is heard again
+(RefreshAfterExpiry= in
+.BR mdnsd.conf (5)).
 .SS Probing
 Devices announce themselves rarely, and some only answer when asked, so waiting
 is not enough.
