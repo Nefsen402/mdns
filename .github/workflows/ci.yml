@@ -206,6 +206,42 @@ jobs:
               await github.rest.issues.createComment({ owner, repo, issue_number, body });
             }
 
+  # mDNS software that is not ours, at the other end: python-zeroconf, each in a
+  # network namespace of its own, with the daemon between (tests/interop). It runs
+  # in real time, so the daemon is not one of the builds above, whose clock only
+  # moves when told to, but a release build, which is what is shipped. It takes a
+  # minute or so, and is not a gate yet: what it talks to keeps its own time.
+  interop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust (stable)
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+
+      - name: Build
+        run: cargo build --release --locked
+
+      # The agents need zeroconf, which the tests, like the end-to-end tests, do not;
+      # dig is the resolver that is not mDNS.
+      - name: Install what the agents need
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -r tests/interop/requirements.txt
+          sudo apt-get install -y --no-install-recommends dnsutils
+
+      - name: Allow user namespaces
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          sudo modprobe veth || true
+
+      - name: Interoperability tests
+        run: python3 tests/interop/interop.py --python .venv/bin/python --ctl target/release/mdnsctl target/release/mdnsd -v
+
   # The routers it is for: ARM, which has prebuilt targets, is built and linked;
   # MIPS (big-endian, as OpenWrt's ath79 is, and little-endian, as its ramips is)
   # has none, so std is built from source, by a nightly that is pinned so that its

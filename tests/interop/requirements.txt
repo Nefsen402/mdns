@@ -1,0 +1,2 @@
+# What the agents need, and only they: the tests themselves use the standard library.
+zeroconf==0.154.0
