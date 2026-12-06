@@ -43,11 +43,12 @@ const MAX_REVERSE: usize = 8;
 /// nothing to spare, and not to be changed in place: [`Service::edit`] makes
 /// the block again if what it is made of is not as it was.
 ///
-/// The block is its port and TTL, then its names, each ended by a NUL (which
+/// The block is its port and TTLs, and where each of its names starts, then its names, each ended by a NUL (which
 /// no name can hold: see `proper`, and [`ServiceParts::encode`]): the instance, the type, the host it is on (empty if it is not
 /// known), and the subtypes, which an empty name ends; and then its TXT data,
 /// as it is on the wire, each string after its length, to the end of the
-/// block.
+/// block. The places are there so that none is looked for by reading what is
+/// before it: a service is announced once and asked about often.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Service {
     block: Box<[u8]>,
@@ -79,8 +80,10 @@ pub struct ServiceParts {
     pub txt_ttl: u32,
 }
 
-/// The port and the three TTLs, which come first in a block.
-const SERVICE_HEADER: usize = 14;
+/// The port and the three TTLs, and then the places (each two bytes, from the
+/// start of the block) the type, the host, the subtypes and the TXT data start
+/// at, which come first in a block.
+const SERVICE_HEADER: usize = 14 + 2 * 4;
 
 impl ServiceParts {
     /// The block they make.
@@ -88,7 +91,8 @@ impl ServiceParts {
     /// # Panics
     ///
     /// If a name has a NUL, which the block ends a name with, or a string of
-    /// TXT data is over 255 bytes, which is as long as the wire says one is.
+    /// TXT data is over 255 bytes, which is as long as the wire says one is, or
+    /// its names are over 64 KiB, which the wire has them well under.
     /// Neither is from the network, which is checked first (`proper`, and
     /// a string's length is a byte), nor from the configuration, which does
     /// not take them (`local_name`, `parse_service`): it is a mistake to make
@@ -116,6 +120,13 @@ impl ServiceParts {
         out.extend(self.port.to_le_bytes());
         for ttl in [self.srv_ttl, self.ptr_ttl, self.txt_ttl] {
             out.extend(ttl.to_le_bytes());
+        }
+        let kind_at = SERVICE_HEADER + name(&self.instance);
+        let target_at = kind_at + name(&self.kind);
+        let subtypes_at = target_at + name(target);
+        let txt_at = subtypes_at + subtypes().map(name).sum::<usize>() + 1;
+        for at in [kind_at, target_at, subtypes_at, txt_at] {
+            out.extend(u16::try_from(at).expect("the names of a service are under 64 KiB").to_le_bytes());
         }
         for n in [self.instance.as_str(), self.kind.as_str(), target].into_iter().chain(subtypes()) {
             out.extend(n.as_bytes());
@@ -199,24 +210,20 @@ fn text(bytes: &[u8]) -> &str {
 }
 
 impl Service {
-    /// Its instance, the type, the host, the subtypes and the TXT data,
-    /// each as the bytes it is in the block.
-    fn fields(&self) -> [&[u8]; 5] {
-        let (instance, rest) = until_nul(&self.block[SERVICE_HEADER.min(self.block.len())..]);
-        let (kind, rest) = until_nul(rest);
-        let (target, rest) = until_nul(rest);
-        // The subtypes are the names up to the empty one.
-        let mut after = rest;
-        let mut len = 0;
-        loop {
-            let (name, next) = until_nul(after);
-            after = next;
-            if name.is_empty() {
-                break;
-            }
-            len += name.len() + 1;
+    /// Where field `n` starts in the block: the instance, the type, the host,
+    /// the subtypes and the TXT data are 0 to 4, and 5 is just after the end.
+    fn start(&self, n: usize) -> usize {
+        match n {
+            0 => SERVICE_HEADER,
+            1..=4 => self.block.get(12 + 2 * n..14 + 2 * n).map_or(self.block.len(), |b| usize::from(u16::from_le_bytes([b[0], b[1]]))),
+            _ => self.block.len() + 1,
         }
-        [instance, kind, target, &rest[..len.min(rest.len())], after]
+    }
+
+    /// Field `n` as the bytes it is in the block, less the NUL that ends it (of
+    /// the subtypes, the empty name that does).
+    fn field(&self, n: usize) -> &[u8] {
+        self.block.get(self.start(n)..self.start(n + 1).saturating_sub(1)).unwrap_or_default()
     }
 
     /// Its port, 0 if it is not known.
@@ -248,23 +255,23 @@ impl Service {
 
     /// Full instance name, e.g. `Printer._http._tcp.local`.
     pub fn instance(&self) -> &str {
-        text(self.fields()[0])
+        text(self.field(0))
     }
 
     /// Service type, e.g. `_http._tcp.local`.
     pub fn kind(&self) -> &str {
-        text(self.fields()[1])
+        text(self.field(1))
     }
 
     /// The host it is on, if that is known.
     pub fn target(&self) -> Option<&str> {
-        Some(text(self.fields()[2])).filter(|t| !t.is_empty())
+        Some(text(self.field(2))).filter(|t| !t.is_empty())
     }
 
     /// The subtypes it said it is of, by the name of their PTR record, such as
     /// `_universal._sub._ipp._tcp.local` (an AirPrint printer).
     pub fn subtypes(&self) -> impl Iterator<Item = &str> {
-        let mut rest = self.fields()[3];
+        let mut rest = self.field(3);
         core::iter::from_fn(move || {
             let (name, next) = until_nul(rest);
             rest = next;
@@ -275,7 +282,7 @@ impl Service {
     /// Its TXT strings, usually `key=value`, as they came: a value is any
     /// bytes, only often text.
     pub fn txt(&self) -> impl Iterator<Item = &[u8]> {
-        let mut rest = self.fields()[4];
+        let mut rest = self.field(4);
         core::iter::from_fn(move || {
             let (&len, tail) = rest.split_first()?;
             let (string, tail) = tail.split_at(usize::from(len).min(tail.len()));

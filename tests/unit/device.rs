@@ -31,9 +31,9 @@ fn a_service_gives_back_what_it_was_made_of_in_a_block_with_no_room_to_spare() {
     assert_eq!(service.subtypes().collect::<Vec<_>>(), ["_a._sub._http._tcp.local", "_b._sub._http._tcp.local"]);
     // A TXT value may be any bytes, a NUL among them.
     assert_eq!(service.txt().collect::<Vec<_>>(), [&b"a=b"[..], &[0xff, 0x00, 0x80], b"flag"]);
-    // The port and three TTLs, three names and the subtypes with their ends, and the TXT data.
+    // The port and three TTLs, the four places, three names and the subtypes with their ends, and the TXT data.
     let names = ["Living Room\\. TV._http._tcp.local", "_http._tcp.local", "tv.local"].map(str::len);
-    let size = 14 + names.iter().sum::<usize>() + 3 + (25 + 25) + 1 + (3 + 1 + 3 + 1 + 4 + 1);
+    let size = 14 + 8 + names.iter().sum::<usize>() + 3 + (25 + 25) + 1 + (3 + 1 + 3 + 1 + 4 + 1);
     assert_eq!(service.block.len(), size);
 }
 
