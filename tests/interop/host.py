@@ -46,9 +46,27 @@ class Agent:
                 return what
         return None
 
+    def wait_any(self, *events, timeout=10.0):
+        """The next thing that it did that is one of `events`, within `timeout` seconds; None if it did not."""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            try:
+                what = self.lines.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            self.seen.append(what)
+            if what.get("event") in events:
+                return what
+        return None
+
     def stop(self):
         """Ask it to finish, as a process is asked to by a service manager."""
         self.process.terminate()
+
+    def send(self, line):
+        """Give it a command, a line on its standard input."""
+        self.process.stdin.write(line + "\n")
+        self.process.stdin.flush()
 
     def output(self):
         """What it printed that was not what it should: for a test to say why it failed."""
@@ -80,8 +98,13 @@ class Host:
     def plug(self, link, cidr):
         """Take the test's end of `link`, with the address `cidr` on it."""
         sh("ip", "link", "set", link.peer, "netns", str(self.holder.pid))
+        self.interface, self.address = link.peer, cidr.split("/")[0]
         self.run("ip", "addr", "add", cidr, "dev", link.peer)
         self.run("ip", "link", "set", link.peer, "up")
+
+    def add_address(self, cidr):
+        """Another address on the link, which does not wait to be checked for being the only one."""
+        self.run("ip", "addr", "add", cidr, "dev", self.interface, *(["nodad"] if ":" in cidr else []))
 
     def agent(self, script, *args):
         """Run an agent, a script of agents/ that needs what the tests do not, in the host."""
@@ -89,7 +112,8 @@ class Host:
 
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agents", script)
         process = subprocess.Popen(
-            [*self.argv(), self.python, path, *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+            [*self.argv(), self.python, path, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True,
         )
         agent = Agent(process)
         self.agents.append(agent)
