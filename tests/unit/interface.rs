@@ -2154,7 +2154,10 @@ fn devices_that_run_out_together_are_dropped_and_the_others_kept() {
         let kept = host_id(&state, keep);
         state.tracker.discovered.edit(kept, |entry| {
             entry.expires = longer;
-            entry.addr_expires.values_mut().for_each(|at| *at = longer);
+            entry.addr_expires.retain(|_, at| {
+                *at = longer;
+                true
+            });
         });
     }
     seg.expire(Instant::now() + Duration::from_secs(2 * 3600));
@@ -2194,9 +2197,10 @@ fn set_expiry(seg: &Interface, host: &str, at: Instant) {
         .discovered
         .edit(id, |entry| {
             entry.expires = at;
-            for expiry in entry.addr_expires.values_mut() {
+            entry.addr_expires.retain(|_, expiry| {
                 *expiry = at;
-            }
+                true
+            });
         })
         .expect("no such device");
 }

@@ -362,7 +362,7 @@ impl Host {
 /// the segment says to look again.
 #[derive(Default, Debug, PartialEq, Eq)]
 struct Held {
-    names: Vec<u64>,
+    names: Box<[u64]>,
     due: Option<Instant>,
 }
 
@@ -417,7 +417,8 @@ impl Hosts {
         }
         names.sort_unstable();
         names.dedup();
-        Held { names, due: host.reannounce_at(self.unchanged) }
+        // To the room it takes: it is kept with the device, which rarely changes.
+        Held { names: names.into_boxed_slice(), due: host.reannounce_at(self.unchanged) }
     }
 
     /// Have the tables follow a device that was changed from what they held of

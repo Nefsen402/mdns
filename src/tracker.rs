@@ -572,7 +572,7 @@ pub struct Entry {
     /// own TTL after it was last heard, but not before the minimum lifetime,
     /// as for the device. One that stops being announced, without a goodbye,
     /// is so dropped on its own.
-    pub addr_expires: HashMap<IpAddr, Instant>,
+    pub addr_expires: AddrTimes,
     /// When what runs out first ([`Entry::soonest`]) began its life: how long
     /// the device said that would be is what is left of it from here.
     pub began: Instant,
@@ -595,6 +595,64 @@ pub struct Entry {
     pub lingering: bool,
 }
 
+/// A time for each of the addresses of a device, in a list: a device has a few, and
+/// a table of them would hold more room than they take.
+#[derive(Debug, Default)]
+pub struct AddrTimes(Vec<(IpAddr, Instant)>);
+
+impl AddrTimes {
+    pub fn get(&self, addr: &IpAddr) -> Option<&Instant> {
+        self.0.iter().find(|(a, _)| a == addr).map(|(_, at)| at)
+    }
+
+    /// Set the time of `addr`.
+    pub fn insert(&mut self, addr: IpAddr, at: Instant) {
+        match self.0.iter_mut().find(|(a, _)| *a == addr) {
+            Some((_, mine)) => *mine = at,
+            // To the room it takes: a list grows by more than one.
+            None => {
+                self.0.reserve_exact(1);
+                self.0.push((addr, at));
+            }
+        }
+    }
+
+    /// Set the time of `addr` to `at` if that is later than the one it has.
+    pub fn raise(&mut self, addr: IpAddr, at: Instant) {
+        let at = self.get(&addr).map_or(at, |&mine| mine.max(at));
+        self.insert(addr, at);
+    }
+
+    pub fn remove(&mut self, addr: &IpAddr) {
+        self.0.retain(|(a, _)| a != addr);
+    }
+
+    pub fn retain(&mut self, mut keep: impl FnMut(&IpAddr, &mut Instant) -> bool) {
+        self.0.retain_mut(|(addr, at)| keep(addr, at));
+    }
+
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&IpAddr, &Instant)> {
+        self.0.iter().map(|(addr, at)| (addr, at))
+    }
+
+    pub fn values(&self) -> impl Iterator<Item = &Instant> {
+        self.0.iter().map(|(_, at)| at)
+    }
+}
+
+impl IntoIterator for AddrTimes {
+    type Item = (IpAddr, Instant);
+    type IntoIter = alloc::vec::IntoIter<(IpAddr, Instant)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
 /// An address that ran out, and is asked for until `until`: a time the device was last known to
 /// have it, `ran_out`, from which the asking goes on as it was before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -609,7 +667,7 @@ impl Entry {
     /// one.
     pub fn new(now: Instant, from: IpAddr, hostname: Option<&str>) -> Entry {
         let device = Shared::new(Device { hostname: hostname.map(String::from), ..Device::default() });
-        Entry { device, from, expires: now, addr_expires: HashMap::new(), began: now, refreshed: None, attempts: 0, nudged: None, lapsed: Vec::new(), lingering: false }
+        Entry { device, from, expires: now, addr_expires: AddrTimes::default(), began: now, refreshed: None, attempts: 0, nudged: None, lapsed: Vec::new(), lingering: false }
     }
 
     /// Its records that answer `q`, each with the time it has left here as
@@ -763,8 +821,7 @@ impl Entry {
         self.expires = self.expires.max(earlier.expires);
         self.began = self.began.min(earlier.began);
         for (addr, at) in earlier.addr_expires {
-            let mine = self.addr_expires.entry(addr).or_insert(at);
-            *mine = (*mine).max(at);
+            self.addr_expires.raise(addr, at);
         }
     }
 }
