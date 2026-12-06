@@ -336,10 +336,10 @@ two:
 | Devices | Memory | Each device | total CPU | One more is reflected in |
 |--:|--:|--:|--:|--:|
 | 0 | 208 KiB | | | |
-| 100 | 380 KiB | 1.7 KiB | 6 ms | 0.17 ms |
-| 300 | 772 KiB | 1.9 KiB | 24 ms | 0.20 ms |
-| 600 | 1316 KiB | 1.8 KiB | 59 ms | 0.21 ms |
-| 900 | 1940 KiB | 1.9 KiB | 88 ms | 0.19 ms |
+| 100 | 368 KiB | 1.6 KiB | 3 ms | 0.14 ms |
+| 300 | 756 KiB | 1.8 KiB | 12 ms | 0.14 ms |
+| 600 | 1296 KiB | 1.8 KiB | 26 ms | 0.14 ms |
+| 900 | 1920 KiB | 1.9 KiB | 40 ms | 0.13 ms |
 
 Memory and total CPU grow in step with the number of devices, but time per device is
 kept flat. The daemon is designed to not not exhibit quadratic time complexity.
