@@ -511,3 +511,106 @@ fn a_device_is_less_than_with_its_names_written_whole() {
     let now = response(device(105)).encode().unwrap().len() - 12;
     assert_eq!((whole, now), (119, 81));
 }
+
+/// The first thing wrong with a name is the error, whatever else is: a label
+/// before a length that is too long, a label that is too long before one that
+/// is empty.
+#[test]
+fn the_first_thing_wrong_with_a_name_is_the_error() {
+    let with_name = |name: &str| response(vec![record(name, RData::A(Ipv4Addr::LOCALHOST))]).encode();
+    let long_name = vec!["x".repeat(60); 5].join(".");
+    assert_eq!(with_name(&long_name), Err(EncodeError::NameTooLong));
+    assert_eq!(with_name(&format!("{long_name}.{}", "y".repeat(64))), Err(EncodeError::LabelTooLong));
+    assert_eq!(with_name(&format!("{long_name}..a")), Err(EncodeError::EmptyLabel));
+    assert_eq!(with_name(&format!("{}.a..b", "y".repeat(64))), Err(EncodeError::LabelTooLong));
+    assert_eq!(with_name(&format!("a..b.{}", "y".repeat(64))), Err(EncodeError::EmptyLabel));
+    assert_eq!(with_name(&"x".repeat(1000)), Err(EncodeError::LabelTooLong));
+    assert_eq!(with_name(&vec!["x".repeat(3); 300].join(".")), Err(EncodeError::NameTooLong));
+    // The longest there can be: 255 bytes with the zero.
+    let longest = [vec!["x".repeat(63); 3], vec!["y".repeat(61)]].concat().join(".");
+    assert_eq!(longest.len() + 2, 255);
+    assert!(with_name(&longest).is_ok());
+    assert_eq!(with_name(&format!("{longest}z")), Err(EncodeError::NameTooLong));
+}
+
+/// What a name is on the wire is the same however it is written.
+#[test]
+fn escapes_and_dots_make_the_same_name_on_the_wire() {
+    let one = |name: &str| response(vec![record(name, RData::A(Ipv4Addr::LOCALHOST))]).encode().unwrap();
+    assert_eq!(one("tv.local."), one("tv.local"));
+    // Roots.
+    assert_eq!(one("")[12], 0);
+    assert_eq!(one(".")[12], 0);
+
+    // A dot and a backslash escaped are in the label, non-ASCII is as UTF-8.
+    for name in ["TV\\. Room._http._tcp.local", "a\\\\b.local", "Caf\u{e9} \u{2603}._ipp._tcp.local"] {
+        let msg = response(vec![
+            record(name, RData::Srv { priority: 0, weight: 0, port: 1, target: name.into() }),
+            record(name, RData::Txt(vec![b"a".to_vec()])),
+        ]);
+        let bytes = msg.encode().unwrap();
+        assert_eq!(Message::parse(&bytes).unwrap(), msg, "{name}");
+        // And the second is a pointer to the first.
+        assert!(bytes.len() < 2 * (12 + name.len()) + 40, "{name}: {} bytes", bytes.len());
+    }
+}
+
+/// Messages of names that end alike, in cases that differ, with escapes, say
+/// the same parsed again as they did, and are no more than the sum of their
+/// records written one to a message.
+#[test]
+fn many_names_that_end_alike_say_the_same_when_parsed_again() {
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut next = |below: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % below as u64) as usize
+    };
+    let labels = ["a", "b", "tv", "TV", "_http", "_tcp", "local", "LOCAL", "x\\.y", "Caf\u{e9}", "a\\\\b", "h1"];
+    for _ in 0..300 {
+        let name = |next: &mut dyn FnMut(usize) -> usize| (0..1 + next(4)).map(|_| labels[next(labels.len())]).collect::<Vec<_>>().join(".");
+        let mut answers = Vec::new();
+        let mut whole = 12;
+        for _ in 0..1 + next(30) {
+            let (owner, other) = (name(&mut next), name(&mut next));
+            let data = match next(4) {
+                0 => RData::A(Ipv4Addr::new(10, 0, next(256) as u8, 1)),
+                1 => RData::Ptr(other.clone()),
+                2 => RData::Srv { priority: 0, weight: 0, port: 80, target: other.clone() },
+                _ => RData::Txt(vec![b"k=v".to_vec()]),
+            };
+            let alone = response(vec![record(&owner, data.clone())]).encode().unwrap().len() - 12;
+            whole += alone;
+            answers.push(record(&owner, data));
+        }
+        let msg = response(answers);
+        let bytes = msg.encode().unwrap();
+        assert_eq!(Message::parse(&bytes).unwrap(), msg);
+        assert!(bytes.len() <= msg.len_at_most(), "{} bytes, at most {}", bytes.len(), msg.len_at_most());
+        assert!(bytes.len() <= whole, "{} bytes, with names whole at most {whole}", bytes.len());
+    }
+}
+
+/// What a message is at most, without encoding it, is never less than it is,
+/// and is what it is where nothing is compressed: of each record type.
+#[test]
+fn the_most_a_message_is_on_the_wire_is_never_less_than_it_is() {
+    let mut msg = response(vec![
+        record("a.local", RData::A(Ipv4Addr::LOCALHOST)),
+        record("a.local", RData::Aaaa("fd00::7".parse().unwrap())),
+        record("_x._tcp.local", RData::Ptr("Dev\\. 1._x._tcp.local".into())),
+        record("Dev\\. 1._x._tcp.local", RData::Srv { priority: 1, weight: 2, port: 80, target: "a.local".into() }),
+        record("Dev\\. 1._x._tcp.local", RData::Txt(vec![])),
+        record("Dev\\. 1._x._tcp.local", RData::Txt(vec![b"k=v".to_vec(), b"x".to_vec()])),
+        record("a.local", RData::Nsec { next: "a.local".into(), types: vec![1, 28, 300, 1000] }),
+        record("b.local", RData::Other { rtype: 99, data: vec![1, 2, 3] }),
+    ]);
+    msg.questions = vec![Question { name: "_x._tcp.local".into(), qtype: rtype::PTR, class: 1, unicast_response: false }];
+    msg.additionals = vec![record("c.local", RData::A(Ipv4Addr::LOCALHOST))];
+    let (bytes, most) = (msg.encode().unwrap().len(), msg.len_at_most());
+    assert!(bytes <= most, "{bytes} bytes, at most {most}");
+    // With nothing to escape or to point to, it is what it says.
+    let plain = response(vec![record("a.local", RData::A(Ipv4Addr::LOCALHOST))]);
+    assert_eq!(plain.encode().unwrap().len(), plain.len_at_most());
+}

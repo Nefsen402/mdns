@@ -171,7 +171,7 @@ fn place(out: &mut Vec<Message>, additional: bool, records: &[&Record], limit: u
         }
         let msg = out.last_mut().expect("never empty");
         section(msg, additional).extend(records.iter().map(|&r| r.clone()));
-        if size(msg) <= limit {
+        if msg.len_at_most() <= limit || size(msg) <= limit {
             return true;
         }
         let keep = section(msg, additional).len() - records.len();

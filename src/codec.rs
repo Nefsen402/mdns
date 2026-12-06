@@ -15,7 +15,6 @@ use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use alloc::format;
 use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
 use hashbrown::HashMap;
 
@@ -201,6 +200,27 @@ impl fmt::Display for EncodeError {
 impl core::error::Error for EncodeError {}
 
 impl Message {
+    /// How long the message is at most on the wire, as it is if every name is
+    /// written whole: for telling that it fits somewhere without encoding it.
+    pub fn len_at_most(&self) -> usize {
+        let name = |name: &str| name.len() + 2;
+        let record = |rec: &Record| {
+            name(&rec.name)
+                + 10
+                + match &rec.data {
+                    RData::A(_) => 4,
+                    RData::Aaaa(_) => 16,
+                    RData::Ptr(target) => name(target),
+                    RData::Srv { target, .. } => 6 + name(target),
+                    RData::Txt(strings) => strings.iter().map(|s| s.len() + 1).sum::<usize>().max(1),
+                    // A block of the types is a number, a length and 32 bytes at most.
+                    RData::Nsec { next, types } => name(next) + 34 * types.len(),
+                    RData::Other { data, .. } => data.len(),
+                }
+        };
+        12 + self.questions.iter().map(|q| name(&q.name) + 4).sum::<usize>() + self.records().map(record).sum::<usize>()
+    }
+
     /// Serialize to wire format. A name, or the end of one, that was written
     /// before is pointed back to (RFC 1035 section 4.1.4): those of questions
     /// and records, and of what a PTR or SRV record holds; an NSEC record's is
@@ -214,8 +234,8 @@ impl Message {
             | (h.rcode & 0xf) as u16;
         let count = |n: usize| u16::try_from(n).map_err(|_| EncodeError::TooLarge);
 
-        let mut out = Vec::new();
-        let mut names = Names::default();
+        let mut out = Vec::with_capacity(512);
+        let mut names = Names::new();
         out.extend(h.id.to_be_bytes());
         out.extend(flags.to_be_bytes());
         out.extend(count(self.questions.len())?.to_be_bytes());
@@ -235,64 +255,173 @@ impl Message {
     }
 }
 
-/// Inverse of the escaping done when parsing: split on unescaped dots.
-fn name_labels(name: &str) -> core::result::Result<Vec<Vec<u8>>, EncodeError> {
-    let name = name.strip_suffix('.').unwrap_or(name);
-    if name.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut labels = vec![String::new()];
-    let mut escaped = false;
-    for c in name.chars() {
-        match c {
-            '\\' if !escaped => escaped = true,
-            '.' if !escaped => labels.push(String::new()),
-            _ => {
-                escaped = false;
-                labels.last_mut().unwrap().push(c);
-            }
-        }
-    }
-    labels
-        .into_iter()
-        .map(|l| match l.len() {
-            0 => Err(EncodeError::EmptyLabel),
-            1..=63 => Ok(l.into_bytes()),
-            _ => Err(EncodeError::LabelTooLong),
-        })
-        .collect()
-}
-
 /// Where names, and their ends, were written in a message, for the next to
-/// point to: by their bytes, so a name is pointed to only where it was written
-/// in the case it has, not changed to another's.
-#[derive(Default)]
-struct Names(HashMap<Vec<u8>, u16>);
+/// point to: the offset of each, by a hash of its bytes on the wire. What a
+/// hash finds is looked at before it is pointed to, so a name is pointed to
+/// only where it was written in the case it has, not changed to another's.
+struct Names(HashMap<u64, u16>);
+
+impl Names {
+    /// Room for a message of a few records, so that it need not grow.
+    fn new() -> Names {
+        Names(HashMap::with_capacity(32))
+    }
+}
 
 /// The furthest into a message a pointer can point (14 bits).
 const MAX_POINTER: usize = 0x3fff;
 
+/// A hash of the name that is `label` before `rest`, where `rest` is that of
+/// the name after it (that of the zero that ends a name is `ROOT`).
+fn hash(label: &[u8], rest: u64) -> u64 {
+    // FNV-1a: a name is short, and a message has a few.
+    label.iter().fold(rest, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
+}
+
+/// The hash of the zero that ends a name.
+const ROOT: u64 = 0xcbf2_9ce4_8422_2325;
+
+/// Whether the name at `at` in `out`, followed through its pointers, is
+/// `wire`: names as they are on the wire, each label after its length and the
+/// last before a zero.
+fn written_as(out: &[u8], mut at: usize, mut wire: &[u8]) -> bool {
+    loop {
+        let Some(&len) = out.get(at) else { return false };
+        if len & 0xc0 == 0xc0 {
+            let Some(&low) = out.get(at + 1) else { return false };
+            at = ((len & 0x3f) as usize) << 8 | low as usize;
+            continue;
+        }
+        let end = at + 1 + len as usize;
+        let (Some(label), Some(rest)) = (out.get(at..end), wire.get(len as usize + 1..)) else { return false };
+        if wire.first() != Some(&len) || label[1..] != wire[1..=len as usize] {
+            return false;
+        }
+        if len == 0 {
+            return true;
+        }
+        (at, wire) = (end, rest);
+    }
+}
+
+/// A name as it is on the wire, whole: each label after its length, and a zero
+/// at the end, with where each label starts. A name that is too long for 255
+/// bytes is not kept, only counted.
+struct Wire {
+    bytes: [u8; 256],
+    starts: [u8; 128],
+    /// How many bytes, and labels, there are, and where the last label starts.
+    len: usize,
+    count: usize,
+    label: usize,
+}
+
+impl Wire {
+    /// `name` split on its unescaped dots, the escaping done when parsing
+    /// undone, as the first label that is wrong, or its length, says.
+    fn new(name: &str) -> core::result::Result<Wire, EncodeError> {
+        let mut wire = Wire { bytes: [0; 256], starts: [0; 128], len: 0, count: 0, label: 0 };
+        let name = name.strip_suffix('.').unwrap_or(name);
+        let mut error = None;
+        if !name.is_empty() && !name.contains('\\') {
+            // Nothing to undo: the labels are what is between the dots.
+            for label in name.split('.') {
+                wire.begin();
+                label.bytes().for_each(|b| wire.push(b));
+                error = error.or(wire.end());
+            }
+        } else if !name.is_empty() {
+            let mut escaped = false;
+            wire.begin();
+            for c in name.chars() {
+                match c {
+                    '\\' if !escaped => escaped = true,
+                    '.' if !escaped => {
+                        error = error.or(wire.end());
+                        wire.begin();
+                    }
+                    _ => {
+                        escaped = false;
+                        c.encode_utf8(&mut [0; 4]).bytes().for_each(|b| wire.push(b));
+                    }
+                }
+            }
+            error = error.or(wire.end());
+        }
+        match error {
+            Some(error) => Err(error),
+            // With the zero that ends it.
+            None if wire.len + 1 > 255 => Err(EncodeError::NameTooLong),
+            None => Ok(wire),
+        }
+    }
+
+    fn push(&mut self, byte: u8) {
+        if let Some(at) = self.bytes.get_mut(self.len) {
+            *at = byte;
+        }
+        self.len += 1;
+    }
+
+    /// Start a label, with the place for its length.
+    fn begin(&mut self) {
+        self.label = self.len;
+        if let Some(at) = self.starts.get_mut(self.count) {
+            *at = self.len as u8;
+        }
+        self.count += 1;
+        self.push(0);
+    }
+
+    /// End the label, with its length, or what is wrong with it.
+    fn end(&mut self) -> Option<EncodeError> {
+        let len = self.len - self.label - 1;
+        if let Some(at) = self.bytes.get_mut(self.label) {
+            *at = len as u8;
+        }
+        match len {
+            0 => Some(EncodeError::EmptyLabel),
+            1..=63 => None,
+            _ => Some(EncodeError::LabelTooLong),
+        }
+    }
+
+    /// The name from label `at` on, with the zero that ends it.
+    fn from(&self, at: usize) -> &[u8] {
+        &self.bytes[self.starts[at] as usize..=self.len]
+    }
+
+    /// Label `at` alone.
+    fn label(&self, at: usize) -> &[u8] {
+        let end = if at + 1 < self.count { self.starts[at + 1] as usize } else { self.len };
+        &self.bytes[self.starts[at] as usize..end]
+    }
+}
+
 /// Write `name`, pointing to an earlier one that it ends like if `compress`,
 /// and make what is written of it known to the names after.
 fn put_name(out: &mut Vec<u8>, names: &mut Names, name: &str, compress: bool) -> core::result::Result<(), EncodeError> {
-    let labels = name_labels(name)?;
-    if labels.iter().map(|l| l.len() + 1).sum::<usize>() + 1 > 255 {
-        return Err(EncodeError::NameTooLong);
+    let wire = Wire::new(name)?;
+    // What each end of the name hashes to, from the last label back.
+    let mut hashes = [ROOT; 128];
+    for at in (0..wire.count).rev() {
+        hashes[at] = hash(wire.label(at), hashes.get(at + 1).copied().unwrap_or(ROOT));
     }
-    // The end of a name from each label on, as it is on the wire.
-    let ends: Vec<Vec<u8>> = (0..labels.len())
-        .map(|from| labels[from..].iter().flat_map(|l| core::iter::once(l.len() as u8).chain(l.iter().copied())).collect())
-        .collect();
-    let pointed = if compress { ends.iter().position(|end| names.0.contains_key(end)) } else { None };
-    for (at, label) in labels.iter().enumerate().take(pointed.unwrap_or(labels.len())) {
+    let pointed = if compress {
+        (0..wire.count).find_map(|at| {
+            names.0.get(&hashes[at]).filter(|&&found| written_as(out, found as usize, wire.from(at))).map(|&found| (at, found))
+        })
+    } else {
+        None
+    };
+    for (at, &end) in hashes.iter().enumerate().take(pointed.map_or(wire.count, |(at, _)| at)) {
         if out.len() <= MAX_POINTER {
-            names.0.entry(ends[at].clone()).or_insert(out.len() as u16);
+            names.0.entry(end).or_insert(out.len() as u16);
         }
-        out.push(label.len() as u8);
-        out.extend(label);
+        out.extend(wire.label(at));
     }
     match pointed {
-        Some(at) => out.extend((0xc000 | names.0[&ends[at]]).to_be_bytes()),
+        Some((_, found)) => out.extend((0xc000 | found).to_be_bytes()),
         None => out.push(0),
     }
     Ok(())
