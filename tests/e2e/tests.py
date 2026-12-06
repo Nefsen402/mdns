@@ -1,10 +1,11 @@
 """The scenarios. See e2e.py for how to run them."""
 import os
 import signal
+import socket
 import subprocess
 import unittest
 
-from lab import A, AAAA, FOLLOWS_CHANGES, FREEBSD, PTR, SRV, TXT, Lab, Watch, announcement, a, aaaa, query, response, sh, ptr, srv, txt, until
+from lab import A, AAAA, FOLLOWS_CHANGES, FREEBSD, PTR, SRV, TXT, Lab, Watch, announcement, a, aaaa, parse, query, response, sh, ptr, srv, txt, until
 
 BINARY = os.environ["E2E_DAEMON"]
 CTL = os.environ.get("E2E_CTL")
@@ -1192,6 +1193,61 @@ class Neighbours(Case):
         tv = self.known(d)
         self.assertEqual(tv["neighbour_addresses"], [], self.logs(d))
         self.assertEqual(tv["addresses"], ["10.9.1.50", "fd00:9::50"])
+
+
+class Reverse(Case):
+    """What an address is called: the reverse mapping, `50.1.9.10.in-addr.arpa`, of a device that
+    announced one, and of the host the daemon runs on."""
+
+    def legacy(self, link, name, wait=3.0):
+        """What a resolver that is not mDNS is answered, asking from a port of its own, or None."""
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.bind((link.peer_addr, 0))
+        s.settimeout(wait)
+        try:
+            s.sendto(query((name, PTR)), (link.router_addr, 5353))
+            return parse(s.recv(9000))
+        except socket.timeout:
+            return None
+        finally:
+            s.close()
+
+    @staticmethod
+    def device(host, addr, reverse):
+        """The records of a device with a service, and with the reverse mapping of its address if `reverse`."""
+        instance = f"{host} 1._http._tcp.local"
+        records = [a(f"{host}.local", addr), ptr("_http._tcp.local", instance, 4500), srv(instance, 80, f"{host}.local"), txt(instance, "k=v")]
+        if reverse:
+            records.append(ptr(".".join(addr.split(".")[::-1]) + ".in-addr.arpa", f"{host}.local", 120))
+        return response(*records)
+
+    def test_a_reverse_mapping_that_a_device_announced_is_reflected_and_answered_and_not_made_up(self):
+        la, lb = self.two_links()
+        hb = lb.hearer()
+        d = self.lab.daemon(conf("[Segment]\nName=s\nInterfaces=ra,rb\n"))
+        la.device("10.9.1.50").multicast(self.device("withmap", "10.9.1.50", True))
+        la.device("10.9.1.51").multicast(self.device("without", "10.9.1.51", False))
+        d.settle()
+
+        self.assertTrue(hb.wait(alive("50.1.9.10.in-addr.arpa", PTR, "withmap.local"), 5), "it was not reflected")
+        self.assertTrue(hb.none(lambda h: h.message.response and h.message.has("51.1.9.10.in-addr.arpa", PTR)), "one was made up")
+        answer = self.legacy(lb, "50.1.9.10.in-addr.arpa")
+        self.assertTrue(answer, "a resolver that is not mDNS was not answered")
+        self.assertEqual([(r.type, r.data) for r in answer.records if r.name.lower() == "50.1.9.10.in-addr.arpa"], [(PTR, "withmap.local")])
+        self.assertTrue(all(r.ttl <= 10 for r in answer.records), "the TTL of an answer to such a resolver is at most ten seconds")
+        self.assertFalse(self.legacy(lb, "51.1.9.10.in-addr.arpa", wait=1.5), "one was made up, and answered")
+
+    def test_a_reverse_mapping_is_withdrawn_with_the_device_that_said_goodbye(self):
+        la, lb = self.two_links()
+        hb = lb.hearer()
+        d = self.lab.daemon(conf("[Segment]\nName=s\nInterfaces=ra,rb\n"))
+        dev = la.device("10.9.1.50")
+        dev.multicast(self.device("withmap", "10.9.1.50", True))
+        self.assertTrue(hb.wait(alive("50.1.9.10.in-addr.arpa", PTR), 5), "it was not reflected")
+        mark = hb.count()
+        dev.multicast(response(a("withmap.local", "10.9.1.50", 0), ptr("50.1.9.10.in-addr.arpa", "withmap.local", 0)))
+        d.settle()
+        self.assertTrue(hb.wait(goodbye("50.1.9.10.in-addr.arpa", PTR), 5, since=mark), "it was not withdrawn")
 
 
 class Limits(Case):
