@@ -115,7 +115,7 @@ impl Server {
     /// bad path, or an Avahi that has it, is reported at startup.
     pub fn bind(path: &str) -> Result<Server> {
         let listener = crate::ipc::bind(path, 0o666)?;
-        eprintln!("avahi: listening on {path}");
+        info!("avahi: listening on {path}");
         Ok(Server { listener, clients: Vec::new() })
     }
 
@@ -159,7 +159,7 @@ impl Server {
                 Err(Errno::AGAIN) => return,
                 Err(Errno::INTR) => {}
                 Err(e) => {
-                    eprintln!("avahi: accept failed: {}", Why(e));
+                    warn!("avahi: accept failed: {}", Why(e));
                     return;
                 }
             }

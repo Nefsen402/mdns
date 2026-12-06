@@ -3,7 +3,7 @@
 mdnsd \- mDNS discovery and reflection daemon
 .SH SYNOPSIS
 .B mdnsd
-[\fB\-hV\fR]
+[\fB\-hVqv\fR]
 [\fIconfig-file\fR]
 .SH DESCRIPTION
 .B mdnsd
@@ -261,6 +261,23 @@ Show usage and exit.
 .TP
 \fB\-V\fR, \fB\-\-version\fR
 Show the version and exit.
+.TP
+\fB\-q\fR, \fB\-\-quiet\fR
+Say a level less of what it does than
+.B LogLevel=
+in
+.BR mdnsd.conf (5)
+says (by default that is
+.BR warn ,
+so only errors), for this run; each
+.B \-q
+is another level.
+.TP
+\fB\-v\fR, \fB\-\-verbose\fR
+Say a level more: with the default,
+.B info
+(what it does, and the devices that come and go), and with two,
+.BR debug .
 .SH SIGNALS
 .TP
 .BR SIGTERM ", " SIGINT

@@ -8,6 +8,9 @@ extern crate alloc;
 // First, for its print macros.
 #[macro_use]
 mod runtime;
+// Right after, for its macros: error!, warn!, info! and debug!.
+#[macro_use]
+mod log;
 // Shared with mdnsctl, whose options take values; the daemon's take none.
 #[allow(dead_code)]
 mod args;
@@ -66,7 +69,7 @@ fn run(args: Vec<String>) -> c_int {
     match daemon(args) {
         Ok(()) => 0,
         Err(e) => {
-            eprintln!("Error: {e:?}");
+            error!("Error: {e:?}");
             1
         }
     }
@@ -79,10 +82,11 @@ pub struct Group {
 }
 
 fn daemon(args: Vec<String>) -> Result<()> {
-    let path = match command(args)? {
-        Command::Run(path) => path,
+    log::set_priorities(log::on_journal());
+    let (path, verbosity) = match command(args)? {
+        Command::Run(path, verbosity) => (path, verbosity),
         Command::Help => {
-            println!("usage: mdnsd [-h] [-V] [config-file]  (default {})", config::DEFAULT_PATH);
+            println!("usage: mdnsd [-hVvq] [config-file]  (default {})", config::DEFAULT_PATH);
             return Ok(());
         }
         Command::Version => {
@@ -92,6 +96,8 @@ fn daemon(args: Vec<String>) -> Result<()> {
     };
     let signals = signal::install().context("handling shutdown signals")?;
     let config = Config::load(&path)?;
+    // The command line is for one run, and the config for every one.
+    log::set_level(config.log_level.shifted(verbosity));
 
     // What any interface uses, for what is shared by them all: those that are
     // named, and any other, which has what is set for every interface.
@@ -115,7 +121,7 @@ fn daemon(args: Vec<String>) -> Result<()> {
     let netlink = match Netlink::open() {
         Ok(netlink) => Some(netlink),
         Err(e) if cfg!(target_os = "freebsd") => {
-            eprintln!("netlink: {e}; interfaces are not followed as they come and go (does the kernel have netlink?)");
+            warn!("netlink: {e}; interfaces are not followed as they come and go (does the kernel have netlink?)");
             None
         }
         Err(e) => return Err(e).context("listening for interface changes (netlink)"),
@@ -130,9 +136,9 @@ fn daemon(args: Vec<String>) -> Result<()> {
         let segment =
             Segment::with_options(Vec::new(), &seg.untrusted, seg.advertise.clone(), seg.reflected_when.clone(), seg.reflect_ttl)
             .with_context(|| format!("starting segment {:?}", seg.name))?;
-        eprintln!("segment {:?}: {}", seg.name, seg.interfaces.join(", "));
+        info!("segment {:?}: {}", seg.name, seg.interfaces.join(", "));
         if !seg.untrusted.is_empty() {
-            eprintln!("segment {:?}: {} not told about the others", seg.name, seg.untrusted.join(", "));
+            info!("segment {:?}: {} not told about the others", seg.name, seg.untrusted.join(", "));
         }
         let when = &seg.reflected_when;
         if *when != config::ReflectedWhen::default() {
@@ -141,20 +147,20 @@ fn daemon(args: Vec<String>) -> Result<()> {
                 .filter(|(on, _)| *on)
                 .map(|(_, name)| *name)
                 .collect();
-            eprintln!("segment {:?}: reflecting devices that have: {}", seg.name, needs.join(", "));
+            info!("segment {:?}: reflecting devices that have: {}", seg.name, needs.join(", "));
         }
         if !seg.advertise.is_all() {
-            eprintln!("segment {:?}: reflecting services of types: {}", seg.name, seg.advertise.words().join(", "));
+            info!("segment {:?}: reflecting services of types: {}", seg.name, seg.advertise.words().join(", "));
         }
         match seg.advertise.neighbours {
-            Neighbours::Always => eprintln!("segment {:?}: reflecting the addresses from the neighbour table of every family", seg.name),
+            Neighbours::Always => info!("segment {:?}: reflecting the addresses from the neighbour table of every family", seg.name),
             Neighbours::LinkLocal => {}
             Neighbours::Never => {
-                eprintln!("segment {:?}: reflecting only the addresses devices announce, not those from the neighbour table", seg.name)
+                info!("segment {:?}: reflecting only the addresses devices announce, not those from the neighbour table", seg.name)
             }
         }
         if let Some(ttl) = seg.reflect_ttl {
-            eprintln!("segment {:?}: announcing reflected devices with a TTL of {}s", seg.name, ttl.as_secs());
+            info!("segment {:?}: announcing reflected devices with a TTL of {}s", seg.name, ttl.as_secs());
         }
         segments.push(Group { name: seg.name.clone(), segment });
     }
@@ -168,7 +174,7 @@ fn daemon(args: Vec<String>) -> Result<()> {
     let mut ifaces = Ifaces { config: &config, hub, groups: &segments, live: Vec::new(), seen: HashSet::new(), skipped: HashSet::new() };
     for interface in &interfaces {
         if ifaces.add(&interface.name)? == Opened::Absent {
-            eprintln!("{}: not there yet; waiting for it", interface.name);
+            info!("{}: not there yet; waiting for it", interface.name);
         }
     }
 
@@ -196,7 +202,7 @@ fn daemon(args: Vec<String>) -> Result<()> {
     };
 
     let signal = event_loop(&signals, netlink, &mut ifaces, &mut server, &mut avahi)?;
-    eprintln!("received {signal}: withdrawing reflected devices");
+    info!("received {signal}: withdrawing reflected devices");
     // The loop has stopped, and the upkeep with it, while the goodbyes go
     // out: the watches are told. Each segment is taken down, which withdraws
     // what is announced on it and says that its devices are gone, for the
@@ -208,7 +214,7 @@ fn daemon(args: Vec<String>) -> Result<()> {
     let interfaces: Vec<Interface> = ifaces.live.iter().map(|i| i.interface.clone()).collect();
     for interface in &interfaces {
         if let Err(e) = interface.destroy() {
-            eprintln!("{}: withdrawing what was announced failed: {e:#}", interface.interface());
+            warn!("{}: withdrawing what was announced failed: {e:#}", interface.interface());
         }
     }
     segment::deliver(&segments.iter().map(|g| &g.segment).collect::<Vec<_>>());
@@ -223,17 +229,17 @@ fn describe(interface: &config::Interface) {
     let name = &interface.name;
     if !interface.peers.is_empty() {
         let peers: Vec<String> = interface.peers.iter().map(|peer| format!("{peer}:{}", interface.peer_port)).collect();
-        eprintln!("{name}: talking to {} alone, not to the groups: only what they send is heard", peers.join(", "));
+        info!("{name}: talking to {} alone, not to the groups: only what they send is heard", peers.join(", "));
     }
     match interface.min_lifetime.as_secs() {
-        0 => eprintln!("{name}: keeping a device for as long as its records say"),
-        kept => eprintln!("{name}: keeping a device for at least {kept}s after it was last heard from"),
+        0 => info!("{name}: keeping a device for as long as its records say"),
+        kept => info!("{name}: keeping a device for at least {kept}s after it was last heard from"),
     }
     if interface.reannounce {
-        eprintln!("{name}: announcing reflected devices again at 80% of their TTL, changed or not");
+        info!("{name}: announcing reflected devices again at 80% of their TTL, changed or not");
     }
     if !interface.active {
-        eprintln!("{name}: not active, asking only what is asked: no probe, and devices are not asked to answer again before they expire");
+        info!("{name}: not active, asking only what is asked: no probe, and devices are not asked to answer again before they expire");
     }
     let forwarding = match interface.forward {
         Forward::Always => "every question asked on the others of its segments".to_string(),
@@ -243,28 +249,28 @@ fn describe(interface: &config::Interface) {
         }
         Forward::Never => "no questions of the others of its segments".to_string(),
     };
-    eprintln!("{name}: asking {forwarding}");
+    info!("{name}: asking {forwarding}");
     match interface.refresh_before {
-        Some(before) => eprintln!(
+        Some(before) => info!(
             "{name}: asking {} to answer again {}s before they would expire, or three quarters of the way through a shorter life",
             if interface.active { "devices" } else { "the devices a watch is for" },
             before.as_secs()
         ),
-        None => eprintln!("{name}: refreshing devices before they expire is off, but for the devices a watch is for ({}s before)", config::DEFAULT_REFRESH_BEFORE.as_secs()),
+        None => info!("{name}: refreshing devices before they expire is off, but for the devices a watch is for ({}s before)", config::DEFAULT_REFRESH_BEFORE.as_secs()),
     }
     if let Some(span) = interface.refresh_after_expiry {
-        eprintln!("{name}: asking devices that expired to answer again for {}s more, less and less often", span.as_secs());
+        info!("{name}: asking devices that expired to answer again for {}s more, less and less often", span.as_secs());
     }
     match interface.probe_interval {
         Some(interval) => {
-            eprintln!("{name}: probing every {}s", interval.as_secs());
+            info!("{name}: probing every {}s", interval.as_secs());
             // With refreshing on, each device is asked just before it
             // would expire, so a long interval only delays finding new
             // devices.
             // Most devices announce their addresses for two minutes.
             let kept = interface.min_lifetime.max(core::time::Duration::from_secs(120));
             if interface.refresh_before.is_none() && interval > kept {
-                eprintln!(
+                info!(
                     "warning: that is longer than the {}s a device is usually kept without being heard from, \
                      so devices on {name} whose records all expire sooner will come and go between probes",
                     kept.as_secs()
@@ -272,7 +278,7 @@ fn describe(interface: &config::Interface) {
             }
         }
         None if !interface.active => {}
-        None => eprintln!("{name}: not probing periodically (no ProbeInterval= for it): only at startup and on request"),
+        None => info!("{name}: not probing periodically (no ProbeInterval= for it): only at startup and on request"),
     }
 }
 
@@ -358,14 +364,14 @@ impl Ifaces<'_> {
         // is what this host sends itself. One that is named is wanted.
         if is_pattern_match(self.config, name) && listener::is_loopback(name) {
             if self.skipped.insert(name.to_string()) {
-                eprintln!("{name}: a loopback interface, which a pattern does not take; name it to listen on it");
+                info!("{name}: a loopback interface, which a pattern does not take; name it to listen on it");
             }
             return Ok(Opened::Absent);
         }
         let interface = self.config.interface(name);
         if listener::families(&interface).is_empty() {
             if self.skipped.insert(name.to_string()) {
-                eprintln!("{name}: IPv4= and IPv6= are both off for it");
+                info!("{name}: IPv4= and IPv6= are both off for it");
             }
             return Ok(Opened::Absent);
         }
@@ -375,7 +381,7 @@ impl Ifaces<'_> {
         // waited for waits: IPv6 is listened to when IPv4 cannot be yet.
         iface.missing = listener::missing(&interface);
         if !iface.missing.is_empty() {
-            eprintln!("{name}: no IPv4 address yet: IPv4 is listened to when it has one");
+            info!("{name}: no IPv4 address yet: IPv4 is listened to when it has one");
         }
         if iface.missing.len() == listener::families(&interface).len() {
             return Ok(Opened::Waiting);
@@ -387,9 +393,9 @@ impl Ifaces<'_> {
             describe(&self.config.interface(name));
         }
         if how == "back" {
-            eprintln!("{name}: up");
+            info!("{name}: up");
         }
-        eprintln!("{name}: {how} (index {index}), listening");
+        info!("{name}: {how} (index {index}), listening");
         iface.addresses_changed();
         for (seg, group) in self.config.segments.iter().zip(self.groups) {
             if seg.has(name) {
@@ -425,7 +431,7 @@ impl Ifaces<'_> {
     fn follow(&mut self, events: &[Event]) {
         for event in events {
             if let Err(e) = self.changed(event) {
-                eprintln!("{e:#}");
+                info!("{e:#}");
             }
         }
     }
@@ -441,7 +447,7 @@ impl Ifaces<'_> {
             }
             Event::Down { name, index } => {
                 if let Some(at) = self.live.iter().position(|i| i.index == *index) {
-                    eprintln!("{name}: down; waiting for it to come up");
+                    info!("{name}: down; waiting for it to come up");
                     self.remove(at);
                 }
             }
@@ -533,7 +539,7 @@ impl Iface {
     /// Say and hear with `link`, from now on.
     fn use_link(&mut self, link: Link) {
         for family in link.families() {
-            eprintln!("listening on {} ({:?})", self.name(), family);
+            info!("listening on {} ({:?})", self.name(), family);
         }
         self.link = Rc::new(link);
         self.interface.attach(Rc::clone(&self.link));
@@ -554,7 +560,7 @@ impl Iface {
     fn addresses_changed(&self) {
         match listener::prefixes(self.name()) {
             Ok(prefixes) => self.interface.set_prefixes(prefixes),
-            Err(e) => eprintln!("{}: {e:#}", self.name()),
+            Err(e) => info!("{}: {e:#}", self.name()),
         }
         // Announce the names to advertise with all of this host's addresses on
         // the interface, of the families listened to, read afresh. With none at
@@ -574,7 +580,7 @@ impl Iface {
         let Some(mtu) = mtu.filter(|&m| Some(m) != self.mtu) else { return };
         let max_packet = self.interface.set_mtu(mtu);
         let how = if self.mtu.is_some() { "now" } else { "is" };
-        eprintln!("{}: MTU {how} {mtu}: packets of at most {max_packet} bytes", self.name());
+        info!("{}: MTU {how} {mtu}: packets of at most {max_packet} bytes", self.name());
         self.mtu = Some(mtu);
     }
 
@@ -592,8 +598,9 @@ impl Iface {
 
 /// What the command line asks for.
 enum Command {
-    /// To run, with the configuration file it names, or the default.
-    Run(String),
+    /// To run, with the configuration file it names, or the default, and how many levels more
+    /// of the log the command line asks for (less, if negative) than the config says.
+    Run(String, i8),
     Help,
     Version,
 }
@@ -601,15 +608,18 @@ enum Command {
 fn command(args: Vec<String>) -> Result<Command, args::Error> {
     let mut parser = args::Parser::new(args);
     let mut path = None;
+    let mut verbosity: i8 = 0;
     while let Some(arg) = parser.next()? {
         match arg {
+            args::Arg::Short('v') | args::Arg::Long("verbose") => verbosity = verbosity.saturating_add(1),
+            args::Arg::Short('q') | args::Arg::Long("quiet") => verbosity = verbosity.saturating_sub(1),
             args::Arg::Short('h') | args::Arg::Long("help") => return Ok(Command::Help),
             args::Arg::Short('V') | args::Arg::Long("version") => return Ok(Command::Version),
             args::Arg::Value(word) if path.is_none() => path = Some(word),
             arg => return Err(arg.unexpected()),
         }
     }
-    Ok(Command::Run(path.unwrap_or_else(|| config::DEFAULT_PATH.to_string())))
+    Ok(Command::Run(path.unwrap_or_else(|| config::DEFAULT_PATH.to_string()), verbosity))
 }
 
 /// The event loop: read what `links` hear, follow what netlink reports for
@@ -632,7 +642,7 @@ fn event_loop(
     if let Some(netlink) = netlink.as_mut() {
         // What is there already, and what is known of its neighbours.
         if let Err(e) = netlink.resync() {
-            eprintln!("netlink: asking for what is there failed: {e}");
+            warn!("netlink: asking for what is there failed: {e}");
         }
     }
     loop {
@@ -679,7 +689,7 @@ fn event_loop(
             match n.events() {
                 Ok(events) => ifaces.follow(&events),
                 Err(e) => {
-                    eprintln!("netlink: {e}; no longer following interfaces as they come and go");
+                    info!("netlink: {e}; no longer following interfaces as they come and go");
                     netlink = None;
                 }
             }
@@ -707,3 +717,7 @@ fn event_loop(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/command.rs"]
+mod tests;

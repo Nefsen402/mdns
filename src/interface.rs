@@ -1258,11 +1258,13 @@ impl Interface {
         // dropped, then ask the devices about to expire to answer again.
         // Routine refreshes are not worth a journal line each.
         self.expire(now);
-        if let Err(e) = self.refresh(now) {
-            eprintln!("{}: refresh failed: {e:#}", self.interface);
+        match self.refresh(now) {
+            Ok(0) => {}
+            Ok(asked) => debug!("{}: asked {asked} questions for devices to answer again", self.interface),
+            Err(e) => warn!("{}: refresh failed: {e:#}", self.interface),
         }
         if let Err(e) = self.reannounce(now) {
-            eprintln!("{}: re-announce failed: {e:#}", self.interface);
+            warn!("{}: re-announce failed: {e:#}", self.interface);
         }
         self.run_probes(now);
         let mut state = self.state.borrow_mut();
@@ -1523,7 +1525,7 @@ impl Interface {
             return;
         }
         if let Err(e) = self.handle(from, datagram) {
-            eprintln!("{}: reply failed: {e:#}", self.interface);
+            warn!("{}: reply failed: {e:#}", self.interface);
         }
     }
 
@@ -1534,9 +1536,9 @@ impl Interface {
         // What is advertised under the name already, which is changed in place.
         let existing = self.own_device(name);
         if addrs.is_empty() {
-            eprintln!("{}: no address to advertise {name} with", self.interface);
+            warn!("{}: no address to advertise {name} with", self.interface);
             if let Some(Err(e)) = existing.map(|existing| self.remove_reflected(&self.own(), &existing)) {
-                eprintln!("{}: withdrawing {name} failed: {e:#}", self.interface);
+                warn!("{}: withdrawing {name} failed: {e:#}", self.interface);
             }
             return;
         }
@@ -1568,13 +1570,13 @@ impl Interface {
         match self.add_reflected_ttl(OWN, &shared, *ttl) {
             Ok(true) => {
                 let shown: Vec<String> = addrs.iter().map(IpAddr::to_string).collect();
-                eprintln!("{}: advertising {name} as {} (TTL {}s)", self.interface, shown.join(", "), ttl.as_secs());
+                info!("{}: advertising {name} as {} (TTL {}s)", self.interface, shown.join(", "), ttl.as_secs());
             }
             Ok(false) => {}
             Err(e) => {
                 // Nothing is recorded: what it was is put back.
                 *shared.borrow_mut() = was;
-                eprintln!("{}: not advertising {name}: {e:#}", self.interface);
+                warn!("{}: not advertising {name}: {e:#}", self.interface);
             }
         }
     }
@@ -1645,6 +1647,7 @@ impl Interface {
                 let owed = !m.goodbyes.is_empty();
                 if owed {
                     send(&state.link, state.max_packet, &m.goodbyes)?;
+                    debug!("{}: said goodbye to {key} a second time", self.interface);
                 }
                 state.hosts.edit(&key, |m| {
                     m.goodbyes.clear();
@@ -1999,9 +2002,9 @@ impl Interface {
     /// about, its asker gone, does not stay for ever.
     fn finish(&self, probing: Probing, result: Probed) {
         match (&result, probing.why) {
-            (Ok(sent), "startup") => eprintln!("{}: startup probe sent {sent} queries", self.interface),
+            (Ok(sent), "startup") => info!("{}: startup probe sent {sent} queries", self.interface),
             (Ok(_), _) => {}
-            (Err(e), why) => eprintln!("{}: {why} probe failed: {e}", self.interface),
+            (Err(e), why) => warn!("{}: {why} probe failed: {e}", self.interface),
         }
         if probing.asked {
             let mut state = self.state.borrow_mut();

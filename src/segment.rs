@@ -214,7 +214,7 @@ impl Segment {
             members.remove(at).segment
         };
         if let Err(e) = removed.withdraw_all(&self.inner.advertise) {
-            eprintln!("{interface}: withdrawing what was reflected failed: {e:#}");
+            warn!("{interface}: withdrawing what was reflected failed: {e:#}");
         }
         let priority = removed.priority();
         let mut book = self.inner.book();
@@ -288,6 +288,10 @@ fn deliver_to(inners: &[&Inner]) {
 /// which device, and what it is known by. The questions passed on are not
 /// worth a line each.
 fn log(interface: &str, event: &Event) {
+    // Not built, for each device that comes, to be thrown away.
+    if !crate::log::enabled(crate::log::Level::Info) {
+        return;
+    }
     let (what, device) = match event {
         Event::Added(d) => ("added", d),
         Event::Updated(d) => ("updated", d),
@@ -303,7 +307,7 @@ fn log(interface: &str, event: &Event) {
         1 => ", 1 service".to_string(),
         n => format!(", {n} services"),
     };
-    eprintln!("{interface}: {what} {name} ({addrs}{services})");
+    info!("{interface}: {what} {name} ({addrs}{services})");
 }
 
 // The segments made on this thread, for tests to deliver to as the event
@@ -338,7 +342,7 @@ impl Drop for Segment {
         // Nothing is wanted any more: what it announced is withdrawn.
         for seg in self.interfaces() {
             if let Err(e) = seg.withdraw_all(&self.inner.advertise) {
-                eprintln!("{}: withdrawing what was reflected failed: {e:#}", seg.interface());
+                warn!("{}: withdrawing what was reflected failed: {e:#}", seg.interface());
             }
         }
     }
@@ -402,7 +406,7 @@ impl Inner {
                 continue;
             }
             if let Err(e) = seg.query_question(questions) {
-                eprintln!("{}: asking on behalf of {} failed: {e:#}", seg.interface(), members[src].segment.interface());
+                warn!("{}: asking on behalf of {} failed: {e:#}", seg.interface(), members[src].segment.interface());
             }
         }
     }
@@ -445,7 +449,7 @@ impl Inner {
         let failed = result.is_err();
         if let Err(e) = result {
             let host = device.borrow().hostname.clone().unwrap_or_default();
-            eprintln!("{}: reflecting {host} failed: {e:#}", target.interface());
+            warn!("{}: reflecting {host} failed: {e:#}", target.interface());
             book.failed.push(Failed { target: target.clone(), priority, device: device.clone(), show });
         }
         book.retry = match (book.failed.is_empty(), book.retry) {

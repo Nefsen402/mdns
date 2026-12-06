@@ -254,17 +254,17 @@ impl Netlink {
     fn dump_over(&mut self, seq: u32, refused: Option<i32>) {
         self.asking = false;
         if let Some(errno) = refused {
-            eprintln!("netlink: the kernel would not say what is there ({}): {}", seq, Why(Errno::from_raw_os_error(errno)));
+            warn!("netlink: the kernel would not say what is there ({}): {}", seq, Why(Errno::from_raw_os_error(errno)));
         }
         if core::mem::take(&mut self.again) {
             if let Err(e) = self.resync() {
-                eprintln!("netlink: asking for what is there failed: {e}");
+                warn!("netlink: asking for what is there failed: {e}");
             }
         } else if seq == LINK_DUMP
             && refused.is_none()
             && let Err(e) = self.request_neighbours()
         {
-            eprintln!("netlink: asking for the neighbour tables failed: {e}");
+            warn!("netlink: asking for the neighbour tables failed: {e}");
         }
     }
 
@@ -330,7 +330,7 @@ impl Netlink {
                 // What was lost is not known: look at everything again.
                 Errno::NOBUFS => {
                     if let Err(e) = self.resync() {
-                        eprintln!("netlink: asking for what is there failed: {e}");
+                        warn!("netlink: asking for what is there failed: {e}");
                     }
                 }
                 e => return Err(Why(e)),

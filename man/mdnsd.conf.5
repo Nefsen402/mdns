@@ -45,6 +45,38 @@ files.
 Syntax errors and unknown settings are reported with the line they are on.
 Unknown sections and keys are errors, so that typos fail loudly.
 .SH SECTIONS
+.SS [Daemon]
+Optional.
+.TP
+.B LogLevel=
+How much the daemon says, on its standard error (which
+the journal takes, under systemd):
+.BR error ,
+.BR warn ,
+.B info
+or
+.BR debug ,
+each with what is above it.
+Default
+.BR warn :
+only what has failed or is wrong.
+.B info
+says as well what it does: how it was set up, and the devices that come and
+go; and
+.B debug
+more still, such as when it asks devices to answer again.
+Each
+.B \-v
+on the
+.BR mdnsd (8)
+command line is a level more for one run, and each
+.B \-q
+a level less.
+Under systemd each line begins with its priority (see
+.BR sd-daemon (3)),
+which the journal shows and
+.BR "journalctl \-p" ,
+for one at least as important as it, filters by.
 .SS [Ipc]
 Optional.
 .TP

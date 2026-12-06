@@ -191,7 +191,7 @@ impl Server {
     /// that a bad path or a second instance is reported at startup.
     pub fn bind(path: &str, mode: rustix::fs::RawMode) -> Result<Server> {
         let listener = bind(path, mode)?;
-        eprintln!("ipc: listening on {path}");
+        info!("ipc: listening on {path}");
         Ok(Server { listener, clients: Vec::new(), next_watch: 0, watched: false })
     }
 
@@ -241,7 +241,7 @@ impl Server {
                 Err(e) => {
                     // Out of descriptors, say: those who wait are taken next
                     // time round.
-                    eprintln!("ipc: accept failed: {}", Why(e));
+                    warn!("ipc: accept failed: {}", Why(e));
                     return;
                 }
             }
@@ -715,7 +715,7 @@ fn ask_for_types(groups: &[Group], name: &str, kinds: &[String]) {
     for seg in links_of(groups, name) {
         // Failing to send is no matter: it is asked again by the next watch.
         if let Err(e) = seg.query_wanted(&questions) {
-            eprintln!("{}: asking for {} failed: {e:#}", seg.interface(), kinds.join(", "));
+            warn!("{}: asking for {} failed: {e:#}", seg.interface(), kinds.join(", "));
         }
     }
 }

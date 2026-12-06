@@ -146,6 +146,18 @@ fn interfaces_may_be_kept_out_and_that_wins() {
 }
 
 #[test]
+fn the_log_level_is_warn_unless_set_and_is_one_of_four() {
+    use crate::log::Level;
+    let level = |text: &str| Config::parse(&format!("[Segment]\nName=s\nInterfaces=a\n{text}")).map(|c| c.log_level);
+    assert_eq!(level("").unwrap(), Level::Warn);
+    for (name, want) in [("error", Level::Error), ("warn", Level::Warn), ("Info", Level::Info), ("DEBUG", Level::Debug)] {
+        assert_eq!(level(&format!("[Daemon]\nLogLevel={name}\n")).unwrap(), want, "{name}");
+    }
+    let bad = level("[Daemon]\nLogLevel=loud\n").unwrap_err().to_string();
+    assert!(bad.contains("LogLevel=") && bad.contains("loud"), "{bad}");
+}
+
+#[test]
 fn the_avahi_socket_is_off_unless_set() {
     assert_eq!(Config::parse(EXAMPLE).unwrap().avahi_socket, None);
     let with = |value: &str| Config::parse(&format!("[Ipc]\nAvahiSocket={value}\n{EXAMPLE}")).unwrap().avahi_socket;
@@ -303,7 +315,7 @@ fn man_page_documents_every_key_and_its_example_parses() {
     for key in [
         "IPv4=", "IPv6=", "Peer=", "PeerPort=", "Socket=", "MinimumLifetime=", "ProbeInterval=", "ProbeServices=", "RefreshBefore=", "RefreshAfterExpiry=", "Hostname=", "TTL=",
         "ReflectTTL=", "MaxAddresses=", "MaxDevices=", "MaxServices=", "Name=", "Interfaces=", "Untrusted=", "ForwardQuestions=", "NeighbourAddresses=",
-        "Reannounce=", "ReflectedWhen=", "ReflectedServices=",
+        "Reannounce=", "ReflectedWhen=", "ReflectedServices=", "LogLevel=",
     ] {
         assert!(man.contains(&format!(".B {key}")), "{key}");
     }

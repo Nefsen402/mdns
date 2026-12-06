@@ -518,6 +518,50 @@ class IPv6(Case):
         self.assertEqual(listed[0]["interface"], "ra")
 
 
+class Logging(Case):
+    """How much the daemon says, and how each line is marked for the journal."""
+
+    def run_with(self, section, env=None, log_level="info"):
+        la, lb = self.two_links()
+        d = self.lab.daemon(conf(f"{section}[Segment]\nName=s\nInterfaces=ra,rb\n"), env=env, log_level=log_level)
+        dev = la.device("10.9.1.50")
+
+        def announced():
+            dev.multicast(announcement("tv", "10.9.1.50", "TV"))
+            d.settle()
+            return d.host("s", "tv.local")
+        self.assertTrue(until(announced, 10), "it was not heard\n" + "\n".join(d.log()))
+        return d, dev
+
+    def test_by_default_it_says_only_what_has_gone_wrong(self):
+        d, _ = self.run_with("", log_level=None)
+        self.assertEqual(d.log(), [], "what it does is not said")
+
+    def test_with_info_it_says_what_it_does_and_marks_nothing_without_a_journal(self):
+        d, _ = self.run_with("[Daemon]\nLogLevel=info\n")
+        log = d.log()
+        self.assertTrue(any('segment "s"' in line for line in log), log)
+        self.assertTrue(any("added tv.local" in line for line in log), log)
+        self.assertFalse(any(line.startswith("<") for line in log), "a priority without a journal: " + repr(log))
+
+    def test_under_the_journal_each_line_has_its_priority(self):
+        d, _ = self.run_with("", env={"JOURNAL_STREAM": "8:12345"})
+        log = d.log()
+        self.assertTrue(log and all(line.startswith("<6>") for line in log), log)
+
+    def test_with_debug_it_says_what_it_would_not_otherwise(self):
+        la, lb = self.two_links()
+        d = self.lab.daemon(conf("[Daemon]\nLogLevel=debug\n[Segment]\nName=s\nInterfaces=ra,rb\n"))
+        hb = lb.hearer()
+        dev = la.device("10.9.1.50")
+        dev.multicast(announcement("tv", "10.9.1.50", "TV"))
+        self.assertTrue(hb.wait(alive("tv.local", A, "10.9.1.50"), 5))
+        dev.multicast(response(a("tv.local", "10.9.1.50", 0)))
+        d.settle()
+        d.advance(2)
+        self.assertTrue(any("said goodbye to tv.local a second time" in line for line in d.log()), d.log())
+
+
 class Vlans(Case):
     """Interfaces that are VLANs of one link, as a router has them: each a
     network of its own, over the same wire."""

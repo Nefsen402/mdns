@@ -376,19 +376,23 @@ class Device6:
 # ---------------------------------------------------------------- the daemon
 
 class Daemon:
-    def __init__(self, lab, config, binary, ctl, env=None):
+    def __init__(self, lab, config, binary, ctl, env=None, log_level="info"):
+        # The journal of whoever runs the tests is not the daemon's: a line with a priority is what it says under one.
         self.lab, self.ctl_binary = lab, ctl
         self.socket_path = os.path.join(lab.dir, "mdnsd.sock")
         self.conf = os.path.join(lab.dir, f"mdnsd-{len(lab.daemons)}.conf")
         if "[Ipc]" not in config:
             config = f"[Ipc]\nSocket={self.socket_path}\n" + config
+        # The tests read what the daemon says it does, which it says at `info` and not at the default.
+        if log_level and "loglevel" not in config.lower():
+            config = f"[Daemon]\nLogLevel={log_level}\n" + config
         with open(self.conf, "w") as f:
             f.write(config)
         self.avahi_socket = re.search(r"^\s*AvahiSocket\s*=\s*\S", config, re.M | re.I) is not None
         self.lines, self.lock = [], threading.Lock()
         self.proc = subprocess.Popen(
             [*lab.net.router_argv(), binary, self.conf],
-            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, env=dict(os.environ, **(env or {})),
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, env=dict({k: v for k, v in os.environ.items() if k != "JOURNAL_STREAM"}, **(env or {})),
         )
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
@@ -407,11 +411,27 @@ class Daemon:
     def ready(self, timeout=10):
         """Wait until it listens on its control socket, and on the avahi socket if
         it is to: it binds that one after, and says so, and everything is set up
-        once both have."""
-        said = self.wait_log(r"ipc: listening on", timeout)
-        if said and self.avahi_socket:
-            said = self.wait_log(r"avahi: listening on", timeout)
-        return said
+        once both have. It says so at the default log level, and not at `warn`,
+        so the control socket is what is looked for, and what it says, if it does,
+        is waited for only a moment."""
+        end = time.monotonic() + timeout
+        while True:
+            if self.proc.poll() is not None:
+                return None
+            probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                probe.connect(self.socket_path)
+                break
+            except OSError:
+                if time.monotonic() >= end:
+                    return None
+            finally:
+                probe.close()
+            time.sleep(0.02)
+        said = self.wait_log(r"ipc: listening on", 0.5)
+        if self.avahi_socket:
+            said = self.wait_log(r"avahi: listening on", 0.5)
+        return True
 
     def wait_log(self, pattern, timeout=5.0, since=0):
         """The first line from index `since` that has `pattern`, or None."""
@@ -760,8 +780,8 @@ class Lab:
         self.tracked.append(thing)
         return thing
 
-    def daemon(self, config, wait=True, env=None):
-        d = Daemon(self, config, self.binary, self.ctl, env)
+    def daemon(self, config, wait=True, env=None, log_level="info"):
+        d = Daemon(self, config, self.binary, self.ctl, env, log_level)
         if wait and not d.ready():
             raise RuntimeError("the daemon did not come up:\n" + "\n".join(d.log()))
         return d

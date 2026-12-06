@@ -34,6 +34,10 @@ use crate::runtime::{errno, Why};
 #[macro_use]
 #[path = "runtime.rs"]
 mod runtime;
+// The daemon's: config.rs names its log levels.
+#[allow(dead_code, unused_macros)]
+#[path = "log.rs"]
+mod log;
 #[path = "args.rs"]
 mod args;
 // Shared with the daemon, which waits on more than a subscriber does.

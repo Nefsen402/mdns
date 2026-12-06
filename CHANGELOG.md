@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+#### Changed
+
+- Log levels: `error`, `warn`, `info` and `debug`, set with `LogLevel=` in a new
+  `[Daemon]` section, or for one run with `-v` (a level more) and `-q` (a level
+  less). The default is `warn`, so the daemon says only what has gone wrong:
+  what it does (how it was set up, devices that come and go) needs `info`, as
+  before there were levels. Under systemd each line carries its priority for the
+  journal.
+
 ## 1.0.1
 
 #### Changed

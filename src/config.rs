@@ -13,6 +13,7 @@ use core::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 
+use crate::log::Level;
 use crate::runtime::Why;
 
 use alloc::collections::BTreeSet;
@@ -56,6 +57,8 @@ pub const DEFAULT_SOCKET: &str = "/run/mdnsd/mdnsd.sock";
 /// Anyone may use it: what it tells is what is multicast on the link, and the
 /// one request that does anything, `probe`, is one a user could send themselves.
 pub const DEFAULT_SOCKET_MODE: u32 = 0o666;
+/// How much the daemon says unless `LogLevel=` says: what has gone wrong, and no more.
+pub const DEFAULT_LOG_LEVEL: Level = Level::Warn;
 
 /// Probing more often than this would be a flood, not a probe.
 const MIN_PROBE_INTERVAL: Duration = Duration::from_secs(10);
@@ -420,6 +423,8 @@ pub struct Config {
     /// What each `[Interface]` section sets, which [`Config::interface`] makes
     /// the settings of an interface of.
     settings: Vec<InterfaceConfig>,
+    /// How much the daemon says ([`crate::log`]), unless the command line says.
+    pub log_level: Level,
     /// Where the IPC server listens.
     pub socket: String,
     /// The permissions of the control socket.
@@ -436,6 +441,7 @@ impl Default for Config {
         Config {
             segments: Vec::new(),
             settings: Vec::new(),
+            log_level: DEFAULT_LOG_LEVEL,
             socket: DEFAULT_SOCKET.to_string(),
             socket_mode: DEFAULT_SOCKET_MODE,
             avahi_socket: None,
@@ -677,6 +683,9 @@ impl Config {
                         }
                     }
                     ("advertise", "ttl") => config.advertise.last_mut().unwrap().ttl = parse_host_ttl(&value, lineno, "TTL")?,
+                    ("daemon", "loglevel") => {
+                        config.log_level = Level::parse(&value).ok_or_else(|| anyhow!("line {lineno}: LogLevel= must be error, warn, info or debug, not {value:?}"))?;
+                    }
                     ("ipc", "avahisocket") => config.avahi_socket = Some(value).filter(|v| !v.is_empty()),
                     ("ipc", "socket") => {
                         if value.is_empty() {
