@@ -1194,6 +1194,86 @@ class Neighbours(Case):
         self.assertEqual(tv["addresses"], ["10.9.1.50", "fd00:9::50"])
 
 
+class Limits(Case):
+    """What the devices of one network can do to the others. An interface remembers at most
+    `MaxDevices=` devices, and only what it remembers is reflected onto the others, so a host
+    that invents devices fills the list of its own network, and shows the others that many at
+    most. The limit is each interface's own."""
+
+    def three_links(self):
+        return (self.lab.link("ra", "10.9.1.1/24", "10.9.1.2/24"), self.lab.link("rb", "10.9.2.1/24", "10.9.2.2/24"),
+                self.lab.link("rc", "10.9.3.1/24", "10.9.3.2/24"))
+
+    @staticmethod
+    def invent(device, prefix, count, subnet, ttl):
+        """`count` devices that a host makes up, each well formed, with a service."""
+        for i in range(count):
+            device.multicast(announcement(f"{prefix}{i}", f"{subnet}.{100 + i}", f"{prefix} {i}", ttl=ttl))
+
+    @staticmethod
+    def shown(hearer, prefix):
+        """The hosts called `prefix`, and a number, that were announced on a network."""
+        return {
+            r.name for h in hearer.matching(lambda h: h.message.response) for r in h.message.records
+            if r.type == A and r.name.startswith(prefix) and r.ttl > 0
+        }
+
+    @staticmethod
+    def remembered(d, interface):
+        return [x["hostname"] for x in d.devices("s") if x["interface"] == interface]
+
+    def test_a_network_that_invents_devices_fills_only_its_own_list_and_shows_the_others_no_more_than_that(self):
+        la, lb, lc = self.three_links()
+        hb, hc = lb.hearer(), lc.hearer()
+        d = self.lab.daemon(conf("[Interface]\nMaxDevices=20\n[Segment]\nName=s\nInterfaces=ra,rb,rc\n"))
+
+        # A host on ra invents thirty devices, which are to last as long as can be said.
+        self.invent(la.device("10.9.1.50"), "junk", 30, "10.9.1", 2**31 - 1)
+        d.settle()
+        self.assertEqual(len(self.remembered(d, "ra")), 20, "ra remembers no more than its limit")
+        self.assertEqual(len(self.shown(hb, "junk")), 20, "rb is shown what ra remembers, and no more\n" + self.logs(d))
+        self.assertEqual(len(self.shown(hc, "junk")), 20, "rc is shown what ra remembers, and no more")
+
+        # The list of ra is full: a device that is really there is the one it cannot learn of.
+        la.device("10.9.1.60").multicast(announcement("printer", "10.9.1.60", "Printer"))
+        d.settle()
+        self.assertFalse(d.host("s", "printer.local"), "ra learned of a device with its list full")
+
+        # The others are as they were: each learns of its own devices, and reflects them to the other,
+        # also one that comes after the junk.
+        lb.device("10.9.2.60").multicast(announcement("tv", "10.9.2.60", "TV"))
+        lc.device("10.9.3.60").multicast(announcement("speaker", "10.9.3.60", "Speaker"))
+        d.settle()
+        self.assertTrue(hc.wait(alive("tv.local", A), 5), "rb's device was not reflected onto rc")
+        self.assertTrue(hb.wait(alive("speaker.local", A), 5), "rc's device was not reflected onto rb")
+        lb.device("10.9.2.61").multicast(announcement("late", "10.9.2.61", "Late"))
+        d.settle()
+        self.assertTrue(hc.wait(alive("late.local", A), 5), "a device that joined rb after the junk was not reflected onto rc")
+        self.assertEqual(sorted(self.remembered(d, "rb")), ["late.local", "tv.local"])
+
+        # And so it stays, a day on, when the junk is still there: ra stays full, and the others work.
+        d.advance(86400)
+        self.assertEqual(len(self.remembered(d, "ra")), 20, "the junk of a day's TTL is gone from ra")
+        la.device("10.9.1.61").multicast(announcement("scanner", "10.9.1.61", "Scanner"))
+        lb.device("10.9.2.62").multicast(announcement("camera", "10.9.2.62", "Camera"))
+        d.settle()
+        self.assertFalse(d.host("s", "scanner.local"), "ra learned of a device with its list full, a day on")
+        self.assertTrue(hc.wait(alive("camera.local", A), 5), "rb's device was not reflected onto rc, a day on")
+
+    def test_the_limit_is_each_interfaces_own(self):
+        la, lb, lc = self.three_links()
+        hc = lc.hearer()
+        d = self.lab.daemon(conf("[Interface]\nName=ra\nMaxDevices=20\n[Segment]\nName=s\nInterfaces=ra,rb,rc\n"))
+
+        # The same thirty devices from a host on each of ra, which has a limit of its own, and rb, which has the default.
+        self.invent(la.device("10.9.1.50"), "ajunk", 30, "10.9.1", 120)
+        self.invent(lb.device("10.9.2.50"), "bjunk", 30, "10.9.2", 120)
+        d.settle()
+        self.assertEqual((len(self.remembered(d, "ra")), len(self.remembered(d, "rb"))), (20, 30))
+        # What is shown on rc is what each remembers, which is all that either can show.
+        self.assertEqual((len(self.shown(hc, "ajunk")), len(self.shown(hc, "bjunk"))), (20, 30))
+
+
 class SleepyRadio:
     """A device that ignores the group while it sleeps, and is woken by a
     question sent to its own address, which it answers, and then sleeps again.
