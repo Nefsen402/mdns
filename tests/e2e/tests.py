@@ -196,6 +196,42 @@ class Reflecting(Case):
         asker.multicast(query(("_http._tcp.local", PTR)))
         self.assertTrue(hb.wait(asks("_http._tcp.local", PTR, src=lb.router_addr), 5, since=heard), "a new one\n" + self.logs(d))
 
+    def test_a_goodbye_is_said_a_second_time_in_case_it_was_lost(self):
+        la, lb = self.two_links()
+        hb = lb.hearer()
+        d = self.lab.daemon(conf("[Segment]\nName=s\nInterfaces=ra,rb\n"))
+        dev = la.device("10.9.1.50")
+        dev.multicast(announcement("tv", "10.9.1.50", "TV"))
+        self.assertTrue(hb.wait(alive("tv.local", A, "10.9.1.50"), 5), "it was not reflected")
+        mark = hb.count()
+        dev.multicast(response(a("tv.local", "10.9.1.50", 0)))
+        d.settle()
+        self.assertTrue(hb.wait(goodbye("tv.local", A, "10.9.1.50"), 5, since=mark), "it was not withdrawn")
+        said = len(hb.matching(goodbye("tv.local", A, "10.9.1.50"), since=mark))
+        d.advance(2)
+        again = len(hb.matching(goodbye("tv.local", A, "10.9.1.50"), since=mark))
+        self.assertEqual(again, said + 1, "the goodbye was not said a second time")
+        # And not a third.
+        d.advance(10)
+        self.assertEqual(len(hb.matching(goodbye("tv.local", A, "10.9.1.50"), since=mark)), again)
+
+    def test_a_device_that_came_back_is_not_said_goodbye_to_again(self):
+        la, lb = self.two_links()
+        hb = lb.hearer()
+        d = self.lab.daemon(conf("[Segment]\nName=s\nInterfaces=ra,rb\n"))
+        dev = la.device("10.9.1.50")
+        dev.multicast(announcement("tv", "10.9.1.50", "TV"))
+        self.assertTrue(hb.wait(alive("tv.local", A, "10.9.1.50"), 5), "it was not reflected")
+        dev.multicast(response(a("tv.local", "10.9.1.50", 0)))
+        d.settle()
+        mark = hb.count()
+        # Back before the goodbye is said again.
+        dev.multicast(announcement("tv", "10.9.1.50", "TV"))
+        d.settle()
+        d.advance(2)
+        self.assertTrue(hb.none(lambda h: h.message.has("tv.local", A, "10.9.1.50", goodbye=True), since=mark), "it was said goodbye to again")
+        self.assertTrue(hb.seen(alive("tv.local", A, "10.9.1.50"), since=mark), "and not announced")
+
 
 class Topologies(Case):
     """Which networks hear of which, over several segments: what a segment

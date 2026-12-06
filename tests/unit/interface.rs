@@ -2784,6 +2784,10 @@ fn a_reflected_device_is_withdrawn_with_goodbyes_when_the_segment_says() {
     assert!(b.reflected_devices().is_empty());
     let bye = recv(&rx).expect("goodbyes");
     assert!(bye.answers.iter().all(|r| r.ttl == 0), "{bye:?}");
+    // The goodbyes are said again a second on, and it is let go of then.
+    assert!(!b.state.borrow().hosts.is_empty(), "goodbyes still to be said again");
+    b.reannounce(Instant::now() + Duration::from_secs(2)).unwrap();
+    assert!(std::iter::from_fn(|| recv(&rx)).flat_map(|m| m.answers).any(|r| r.ttl == 0), "said again");
     assert!(b.state.borrow().hosts.is_empty());
     assert!(!b.remove_reflected(&by_segment(0), &tv).unwrap(), "nothing left");
 }
@@ -2891,6 +2895,10 @@ fn a_device_that_is_renamed_is_withdrawn_under_its_old_name_and_shown_under_the_
 
     assert!(b.remove_reflected(&how, &device).unwrap(), "found by the device, under its new name");
     assert!(b.reflected_devices().is_empty());
+    // The goodbyes are said again a second on, and it is let go of then.
+    assert!(!b.state.borrow().hosts.is_empty(), "goodbyes still to be said again");
+    b.reannounce(Instant::now() + Duration::from_secs(2)).unwrap();
+    assert!(std::iter::from_fn(|| recv(&rx)).flat_map(|m| m.answers).any(|r| r.ttl == 0), "said again");
     assert!(b.state.borrow().hosts.is_empty());
 }
 

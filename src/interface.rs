@@ -217,6 +217,10 @@ struct Host {
     retry: Option<Instant>,
     /// The TTL it is announced with, of the records that are not its address.
     other_ttl: u32,
+    /// The goodbyes sent a moment ago, to be sent a second time ([`ANNOUNCE_REPEAT`]) as what
+    /// changed is: a packet can be lost, and what a listener keeps until its TTL is up is what the
+    /// goodbye was for. Not what is announced again since.
+    goodbyes: Vec<Record>,
     /// What the tables that find it hold of it.
     held: Held,
 }
@@ -232,6 +236,7 @@ impl Host {
             last_sent: now,
             retry: None,
             other_ttl: OTHER_TTL,
+            goodbyes: Vec::new(),
             held: Held::default(),
         }
     }
@@ -264,7 +269,8 @@ impl Host {
             (false, true) => Some(after(reannounce_after(self.shortest_ttl()))),
             (false, false) => None,
         };
-        self.retry.or_else(|| self.shown.as_ref().and_then(due))
+        let owed = (!self.goodbyes.is_empty()).then(|| after(ANNOUNCE_REPEAT));
+        self.retry.or_else(|| self.shown.as_ref().and_then(due).into_iter().chain(owed).min())
     }
 }
 
@@ -343,9 +349,9 @@ impl Host {
         Some(reflected)
     }
 
-    /// Whether nothing of it is wanted or shown.
+    /// Whether nothing of it is wanted or shown, nor a goodbye of it still to be sent again.
     fn gone(&self) -> bool {
-        self.reflected.is_empty() && self.shown.is_none()
+        self.reflected.is_empty() && self.shown.is_none() && self.goodbyes.is_empty()
     }
 }
 
@@ -1043,6 +1049,7 @@ impl State {
         if sent {
             send(&self.link, self.max_packet, &records)?;
         }
+        let said = |r: &Record, other: &Record| r.name.eq_ignore_ascii_case(&other.name) && r.data == other.data;
 
         // Gone, if nobody wants it and nothing of it is shown.
         self.hosts.edit(key, |m| {
@@ -1051,6 +1058,9 @@ impl State {
                 m.repeat = true;
                 m.last_sent = now;
                 m.retry = None;
+                // What was said goodbye to and is announced again is not said goodbye to again.
+                m.goodbyes.retain(|g| !records.iter().any(|r| r.ttl > 0 && said(r, g)));
+                m.goodbyes.extend(records.iter().filter(|r| r.ttl == 0).cloned());
             }
             m.shown = want;
         });
@@ -1441,7 +1451,13 @@ impl Interface {
     /// returned.
     pub fn destroy(&self) -> Result<()> {
         self.forget_discovered();
-        self.withdraw_where(|_| true)
+        let withdrawn = self.withdraw_where(|_| true);
+        // Gone, and not here to say goodbye a second time.
+        let mut state = self.state.borrow_mut();
+        for host in state.hosts.hosts_all() {
+            state.hosts.edit(&host, |m| m.goodbyes.clear());
+        }
+        withdrawn
     }
 
     fn withdraw_where(&self, taken: impl Fn(&Reflected) -> bool) -> Result<()> {
@@ -1625,7 +1641,16 @@ impl Interface {
                     }
                     None => false,
                 };
+                // The goodbyes of a moment ago, a second time.
+                let owed = !m.goodbyes.is_empty();
+                if owed {
+                    send(&state.link, state.max_packet, &m.goodbyes)?;
+                }
                 state.hosts.edit(&key, |m| {
+                    m.goodbyes.clear();
+                    if announced || owed {
+                        m.last_sent = now;
+                    }
                     if announced {
                         m.announced = now;
                         m.repeat = false;
