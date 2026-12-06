@@ -7,7 +7,7 @@
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use crate::parser::Message;
+use crate::codec::Message;
 use crate::wire::{name, Name, Packet, Rdata, Rr, IN};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

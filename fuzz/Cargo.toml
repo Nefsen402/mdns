@@ -7,6 +7,8 @@ license = "GPL-3.0-only"
 publish = false
 
 [dependencies]
+# The decoder is the daemon's own, included by path, and has what it has.
+hashbrown = { version = "0.17", default-features = false, features = ["default-hasher"] }
 libc = "0.2.191"
 socket2 = { version = "0.6.5", features = ["all"] }
 

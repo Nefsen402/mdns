@@ -23,9 +23,9 @@
 
 extern crate alloc;
 
-#[path = "../../src/parser.rs"]
+#[path = "../../src/codec.rs"]
 #[allow(dead_code)]
-mod parser;
+mod codec;
 
 mod bogus;
 mod net;

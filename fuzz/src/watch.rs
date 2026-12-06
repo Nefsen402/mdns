@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use crate::bogus::{canary_host, canary_instance, Category};
-use crate::parser::{Message, RData, Record};
+use crate::codec::{Message, RData, Record};
 
 /// More distinct flood devices than this getting through is a failure: one
 /// sender must not be able to fill the other side.
