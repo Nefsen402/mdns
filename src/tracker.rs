@@ -3,7 +3,6 @@
 
 use core::hash::{BuildHasher, Hasher};
 use core::net::IpAddr;
-use core::ops::Bound;
 use core::time::Duration;
 
 use alloc::collections::BTreeSet;
@@ -1023,11 +1022,11 @@ impl Devices {
         self.by_soonest.range(..=(now, Id::LAST)).map(|&(_, id)| id).collect()
     }
 
-    /// The devices that run out after `now`, and no later than `before`
-    /// after it: those to ask to answer again.
-    pub fn about_to_run_out(&self, now: Instant, before: Duration) -> Vec<Id> {
-        let to = now.checked_add(before).map_or(Bound::Unbounded, |limit| Bound::Included((limit, Id::LAST)));
-        self.by_soonest.range((Bound::Excluded((now, Id::LAST)), to)).map(|&(_, id)| id).collect()
+    /// The devices whose time to be asked to answer again has come as of `now`,
+    /// the soonest first (see [`Entry::refresh_due`]). They are held in the order
+    /// of it, so that the others are not looked at.
+    pub fn due_for_refresh(&self, now: Instant) -> Vec<Id> {
+        self.by_refresh.range(..=(now, Id::LAST)).map(|&(_, id)| id).collect()
     }
 
     /// Whether the tables hold what the devices have, and nothing else: for

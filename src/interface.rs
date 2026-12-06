@@ -36,7 +36,7 @@ use crate::tracker::Event;
 use crate::prelude::*;
 
 use crate::table::{hash_name, Id, Multi, Table};
-use crate::tracker::{retry_gap, Touched, Tracker};
+use crate::tracker::{Touched, Tracker};
 
 /// Re-announce a reflected device at 80% of the shortest TTL it advertises,
 /// on an interface that re-announces what has not changed.
@@ -1242,19 +1242,16 @@ impl Interface {
     /// [`Interface::next_due`] says.
     pub fn upkeep(&self, now: Instant) {
         let started = Instant::now();
-        let before = {
+        {
             let mut state = self.state.borrow_mut();
             state.upkeep.running = true;
             state.upkeep.last_run = Some(started);
-            state.refresh_margin()
-        };
+        }
         // Drop what has run out first, so that nothing is asked that is being
         // dropped, then ask the devices about to expire to answer again.
         // Routine refreshes are not worth a journal line each.
         self.expire(now);
-        if let Some(before) = before
-            && let Err(e) = self.refresh(now, before)
-        {
+        if let Err(e) = self.refresh(now) {
             eprintln!("{}: refresh failed: {e:#}", self.interface);
         }
         if let Err(e) = self.reannounce(now) {
@@ -2025,24 +2022,26 @@ impl Interface {
     /// alone, and so is one whose time has already run out. Run by
     /// [`Interface::upkeep`] when due, after [`Interface::expire`]; returns how
     /// many questions were sent.
-    pub fn refresh(&self, now: Instant, before: Duration) -> Result<usize> {
+    pub fn refresh(&self, now: Instant) -> Result<usize> {
         let mut guard = self.state.borrow_mut();
+        // The margin the interface is set to, which the devices are held in the order of: none
+        // where it is off, or there is no way to ask.
+        let before = guard.refresh_margin();
         let State { tracker, link, max_packet, .. } = &mut *guard;
-        if link.is_empty() {
+        let Some(before) = before.filter(|_| !link.is_empty()) else {
             return Ok(0);
-        }
+        };
         let Tracker { discovered, .. } = tracker;
 
-        // Due when it, or one of its addresses, is about to run out. Not what
-        // has already run out: it is about to be dropped. A margin too long to
-        // add to a time reaches past every expiry.
+        // Due when its own time to be asked has come: ahead of when it, or one of
+        // its addresses, is about to run out by less than `before` for one with a
+        // short TTL, and not again until the gap has passed since it was asked.
+        // The devices are held in the order of it, so that those that are not due
+        // are not looked at. Not what has already run out: it is about to be dropped.
         let (mut asking, mut asked) = (Vec::new(), 0);
-        for id in discovered.about_to_run_out(now, before) {
+        for id in discovered.due_for_refresh(now) {
             let entry = discovered.get(id);
-            let recent = entry.refreshed.is_some_and(|t| now.saturating_duration_since(t) < retry_gap(before, entry.attempts));
-            // Its own time to be asked, which is later than `before` ahead of
-            // it for one with a short TTL.
-            if !entry.askable() || !discovered.refreshes(entry) || recent || entry.refresh_due(before).is_none_or(|at| at > now) {
+            if entry.soonest() <= now {
                 continue;
             }
             let direct = entry.attempts % 2 == 0;

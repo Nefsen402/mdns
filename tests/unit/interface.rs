@@ -869,7 +869,7 @@ fn everything_sent_keeps_within_the_mtu() {
     seg.probe_round().unwrap();
     within("a probe", packets());
     // Every device due: a margin longer than any lifetime.
-    seg.refresh(Instant::now() + FLOOR * 3 / 4 + Duration::from_secs(1), Duration::from_secs(1_000_000)).unwrap();
+    refresh(&seg, Instant::now() + FLOOR * 3 / 4 + Duration::from_secs(1), Duration::from_secs(1_000_000)).unwrap();
     within("a refresh", packets());
     let questions: Vec<Question> = (0..16).map(|i| question(&format!("{}{i}._http._tcp.local", "q".repeat(50)), rtype::SRV)).collect();
     seg.query_question(&questions).unwrap();
@@ -1136,6 +1136,13 @@ fn an_address_not_heard_of_again_runs_out_on_its_own() {
     assert!(!seg.state.borrow_mut().tracker.discovered.holder_of(&ip("10.0.1.7")).is_some(), "nor found by it");
 }
 
+/// `seg` refreshes at `now`, with `before` as the margin it is set to ask the devices by,
+/// as it is by `RefreshBefore=`.
+fn refresh(seg: &Interface, now: Instant, before: Duration) -> Result<usize> {
+    seg.set_refresh_before(Some(before));
+    seg.refresh(now)
+}
+
 /// A device whose services live long is still asked again before its
 /// address runs out, as a cache renews a record before its TTL is up.
 #[test]
@@ -1147,8 +1154,8 @@ fn a_device_is_asked_again_before_its_address_runs_out() {
         Record { ttl: 4500, ..srv("TV._http._tcp.local", 80, "tv.local") },
     ]);
     let before = Duration::from_secs(60);
-    assert_eq!(seg.refresh(t0 + Duration::from_secs(100), before).unwrap(), 0);
-    assert!(seg.refresh(t0 + Duration::from_secs(250), before).unwrap() > 0);
+    assert_eq!(refresh(&seg, t0 + Duration::from_secs(100), before).unwrap(), 0);
+    assert!(refresh(&seg, t0 + Duration::from_secs(250), before).unwrap() > 0);
     assert!(asked(&recv(&rx).unwrap()).contains(&q("tv.local", rtype::A)));
 }
 
@@ -2214,11 +2221,11 @@ fn refresh_asks_only_the_devices_about_to_expire_and_only_about_what_they_announ
     let before = Duration::from_secs(60);
 
     // 100 s in, nothing is near its expiry.
-    assert_eq!(seg.refresh(t0 + Duration::from_secs(100), before).unwrap(), 0);
+    assert_eq!(refresh(&seg, t0 + Duration::from_secs(100), before).unwrap(), 0);
     assert!(recv(&rx).is_none());
 
     // 250 s in, printer.local (expires after 300 s) is within 60 s of it; other.local is not.
-    let sent = seg.refresh(t0 + Duration::from_secs(250), before).unwrap();
+    let sent = refresh(&seg, t0 + Duration::from_secs(250), before).unwrap();
     assert_eq!(sent, 3);
     assert_eq!(
         asked(&recv(&rx).unwrap()),
@@ -2263,7 +2270,7 @@ fn a_refresh_that_cannot_be_sent_to_the_device_goes_to_the_group() {
     let (seg, rx) = wired();
     seg.handle(sa("10.0.1.7"), &announcement(120)).unwrap();
     // 10.0.1.7 is not reachable from the socket the test sends from.
-    assert_eq!(seg.refresh(Instant::now() + Duration::from_secs(250), Duration::from_secs(60)).unwrap(), 3);
+    assert_eq!(refresh(&seg, Instant::now() + Duration::from_secs(250), Duration::from_secs(60)).unwrap(), 3);
     assert!(recv(&rx).is_some());
 }
 
@@ -2274,18 +2281,18 @@ fn refresh_retries_after_a_gap_and_stops_once_the_device_has_answered() {
     let t = Instant::now() + Duration::from_secs(250);
     let before = Duration::from_secs(60); // so the retry gap is 15 s
 
-    assert_eq!(seg.refresh(t, before).unwrap(), 3);
+    assert_eq!(refresh(&seg, t, before).unwrap(), 3);
     recv(&rx).unwrap();
     // Too soon to ask again.
-    assert_eq!(seg.refresh(t + Duration::from_secs(5), before).unwrap(), 0);
+    assert_eq!(refresh(&seg, t + Duration::from_secs(5), before).unwrap(), 0);
     assert!(recv(&rx).is_none());
     // No answer after the gap: ask again.
-    assert_eq!(seg.refresh(t + Duration::from_secs(15), before).unwrap(), 3);
+    assert_eq!(refresh(&seg, t + Duration::from_secs(15), before).unwrap(), 3);
     recv(&rx).unwrap();
 
     // It answers, which moves its expiry out: no more questions.
     set_expiry(&seg, "printer.local", t + Duration::from_secs(4500));
-    assert_eq!(seg.refresh(t + Duration::from_secs(40), before).unwrap(), 0);
+    assert_eq!(refresh(&seg, t + Duration::from_secs(40), before).unwrap(), 0);
     assert!(recv(&rx).is_none());
 }
 
@@ -2353,12 +2360,12 @@ fn an_interface_that_is_not_active_asks_to_answer_again_only_the_devices_a_watch
     let before = Duration::from_secs(60);
 
     // Nothing is looked for: nothing is asked.
-    assert_eq!(seg.refresh(t, before).unwrap(), 0);
+    assert_eq!(refresh(&seg, t, before).unwrap(), 0);
     assert!(recv(&rx).is_none());
 
     // A watch for one type: its devices are, and the printer is not.
     seg.set_watched(&["_RTSP._tcp.local".to_string()]);
-    assert!(seg.refresh(t, before).unwrap() > 0);
+    assert!(refresh(&seg, t, before).unwrap() > 0);
     let names: Vec<String> = recv(&rx).unwrap().questions.into_iter().map(|q| q.name).collect();
     assert!(names.contains(&"cam.local".to_string()) && names.iter().all(|n| !n.to_ascii_lowercase().contains("printer")), "{names:?}");
 
@@ -2404,7 +2411,7 @@ fn refresh_leaves_devices_known_only_by_address_alone() {
     seg.handle(sa("10.0.1.9"), &query("x.local", rtype::A, vec![])).unwrap();
     assert_eq!(seg.devices().len(), 1);
     let far = Instant::now() + Duration::from_secs(280);
-    assert_eq!(seg.refresh(far, Duration::from_secs(60)).unwrap(), 0);
+    assert_eq!(refresh(&seg, far, Duration::from_secs(60)).unwrap(), 0);
     assert!(recv(&rx).is_none());
 }
 
@@ -2412,7 +2419,7 @@ fn refresh_leaves_devices_known_only_by_address_alone() {
 fn refresh_asks_an_ipv6_device_for_its_aaaa_record() {
     let (seg, rx) = wired_family(Family::V6);
     hear(&seg, "fe80::9", vec![srv("T._x._tcp.local", 1, "t.local"), aaaa("t.local", "fe80::9")]);
-    assert_eq!(seg.refresh(Instant::now() + Duration::from_secs(250), Duration::from_secs(60)).unwrap(), 3);
+    assert_eq!(refresh(&seg, Instant::now() + Duration::from_secs(250), Duration::from_secs(60)).unwrap(), 3);
     let asked = asked(&recv(&rx).unwrap());
     assert!(asked.contains(&q("t.local", rtype::AAAA)) && !asked.contains(&q("t.local", rtype::A)), "{asked:?}");
 }
@@ -2421,11 +2428,11 @@ fn refresh_asks_an_ipv6_device_for_its_aaaa_record() {
 fn refresh_without_a_sender_does_nothing_and_remembers_nothing() {
     let seg = interface("test");
     seg.handle(sa("10.0.1.7"), &announcement(120)).unwrap();
-    assert_eq!(seg.refresh(Instant::now() + Duration::from_secs(250), Duration::from_secs(60)).unwrap(), 0);
+    assert_eq!(refresh(&seg, Instant::now() + Duration::from_secs(250), Duration::from_secs(60)).unwrap(), 0);
     // Once there is a sender it still asks, because the earlier call asked nobody.
     let (wired_seg, rx) = wired();
     wired_seg.handle(sa("10.0.1.7"), &announcement(120)).unwrap();
-    assert_eq!(wired_seg.refresh(Instant::now() + Duration::from_secs(250), Duration::from_secs(60)).unwrap(), 3);
+    assert_eq!(refresh(&wired_seg, Instant::now() + Duration::from_secs(250), Duration::from_secs(60)).unwrap(), 3);
     assert!(recv(&rx).is_some());
 }
 
@@ -2446,13 +2453,13 @@ fn a_ttl_shorter_than_the_margin_does_not_make_a_device_due_early() {
 
     // Heard just now, a 10 s TTL would already be "inside" the margin if the
     // TTL were used as the lifetime. It is not: the floor applies.
-    assert_eq!(seg.refresh(t0, before).unwrap(), 0);
-    assert_eq!(seg.refresh(t0 + Duration::from_secs(10), before).unwrap(), 0);
-    assert_eq!(seg.refresh(t0 + Duration::from_secs(200), before).unwrap(), 0);
+    assert_eq!(refresh(&seg, t0, before).unwrap(), 0);
+    assert_eq!(refresh(&seg, t0 + Duration::from_secs(10), before).unwrap(), 0);
+    assert_eq!(refresh(&seg, t0 + Duration::from_secs(200), before).unwrap(), 0);
     assert!(recv(&rx).is_none());
 
     // 30 s before the 5 minute floor ends, it is asked.
-    assert_eq!(seg.refresh(t0 + FLOOR - before + Duration::from_secs(1), before).unwrap(), 3);
+    assert_eq!(refresh(&seg, t0 + FLOOR - before + Duration::from_secs(1), before).unwrap(), 3);
     assert!(recv(&rx).is_some());
 
     // And without an answer it is dropped when the floor ends, not before.
@@ -2477,20 +2484,20 @@ fn a_ttl_shorter_than_the_margin_is_asked_three_quarters_in_where_there_is_no_fl
     let t0 = Instant::now();
     let before = Duration::from_secs(30); // more than the 20 s it lives
 
-    assert_eq!(seg.refresh(t0, before).unwrap(), 0, "not the moment it is heard");
-    assert_eq!(seg.refresh(t0 + Duration::from_secs(14), before).unwrap(), 0);
+    assert_eq!(refresh(&seg, t0, before).unwrap(), 0, "not the moment it is heard");
+    assert_eq!(refresh(&seg, t0 + Duration::from_secs(14), before).unwrap(), 0);
     assert!(recv(&rx).is_none());
-    assert_eq!(seg.refresh(t0 + Duration::from_secs(16), before).unwrap(), 3, "three quarters in, at 15 s");
+    assert_eq!(refresh(&seg, t0 + Duration::from_secs(16), before).unwrap(), 3, "three quarters in, at 15 s");
     assert!(recv(&rx).is_some());
-    assert_eq!(seg.refresh(t0 + Duration::from_secs(17), before).unwrap(), 0, "not again at once");
+    assert_eq!(refresh(&seg, t0 + Duration::from_secs(17), before).unwrap(), 0, "not again at once");
     assert!(recv(&rx).is_none());
 
     // One that lives longer than the margin is asked the margin before: a
     // quarter of its TTL is more than that.
     seg.handle(sa("10.0.1.7"), &announcement(120)).unwrap();
     let long = Instant::now();
-    assert_eq!(seg.refresh(long + Duration::from_secs(89), before).unwrap(), 0);
-    assert_eq!(seg.refresh(long + Duration::from_secs(91), before).unwrap(), 3);
+    assert_eq!(refresh(&seg, long + Duration::from_secs(89), before).unwrap(), 0);
+    assert_eq!(refresh(&seg, long + Duration::from_secs(91), before).unwrap(), 3);
 }
 
 /// A device that announces a TTL of a second, as a buggy one may, is kept for
@@ -2504,13 +2511,13 @@ fn a_device_that_announces_a_tiny_ttl_is_asked_once_and_kept_the_default_minimum
     let before = Duration::from_secs(30);
 
     for secs in [0, 1, 5, 30, 44] {
-        assert_eq!(seg.refresh(t0 + Duration::from_secs(secs), before).unwrap(), 0, "{secs}s");
+        assert_eq!(refresh(&seg, t0 + Duration::from_secs(secs), before).unwrap(), 0, "{secs}s");
     }
     assert!(recv(&rx).is_none());
-    assert_eq!(seg.refresh(t0 + Duration::from_secs(46), before).unwrap(), 3, "three quarters of the minute in");
+    assert_eq!(refresh(&seg, t0 + Duration::from_secs(46), before).unwrap(), 3, "three quarters of the minute in");
     assert!(recv(&rx).is_some());
     for secs in [47, 50, 52] {
-        assert_eq!(seg.refresh(t0 + Duration::from_secs(secs), before).unwrap(), 0, "not again at {secs}s");
+        assert_eq!(refresh(&seg, t0 + Duration::from_secs(secs), before).unwrap(), 0, "not again at {secs}s");
     }
     seg.expire(t0 + Duration::from_secs(59));
     assert_eq!(seg.devices().len(), 1, "kept for the minute");
@@ -2528,12 +2535,12 @@ fn a_margin_longer_than_the_lifetime_asks_at_a_steady_rate_not_constantly() {
     let t0 = Instant::now();
     let before = Duration::from_secs(600); // longer than the 300 s floor; the retry gap is 150 s
 
-    assert_eq!(seg.refresh(t0, before).unwrap(), 0, "not from the start");
-    assert_eq!(seg.refresh(t0 + Duration::from_secs(224), before).unwrap(), 0);
-    assert_eq!(seg.refresh(t0 + Duration::from_secs(226), before).unwrap(), 3, "three quarters in");
+    assert_eq!(refresh(&seg, t0, before).unwrap(), 0, "not from the start");
+    assert_eq!(refresh(&seg, t0 + Duration::from_secs(224), before).unwrap(), 0);
+    assert_eq!(refresh(&seg, t0 + Duration::from_secs(226), before).unwrap(), 3, "three quarters in");
     recv(&rx).unwrap();
     for secs in [227, 250, 299] {
-        assert_eq!(seg.refresh(t0 + Duration::from_secs(secs), before).unwrap(), 0, "{secs}s");
+        assert_eq!(refresh(&seg, t0 + Duration::from_secs(secs), before).unwrap(), 0, "{secs}s");
     }
     assert!(recv(&rx).is_none());
 }
@@ -2547,9 +2554,9 @@ fn refresh_does_not_ask_a_device_whose_time_has_already_run_out() {
 
     // Still alive just before the end: asked. Past the end, but not yet
     // dropped (the next expiry pass has not run): not asked.
-    assert_eq!(seg.refresh(t0 + FLOOR - Duration::from_secs(5), before).unwrap(), 3);
+    assert_eq!(refresh(&seg, t0 + FLOOR - Duration::from_secs(5), before).unwrap(), 3);
     recv(&rx).unwrap();
-    assert_eq!(seg.refresh(t0 + FLOOR + Duration::from_secs(10), before).unwrap(), 0);
+    assert_eq!(refresh(&seg, t0 + FLOOR + Duration::from_secs(10), before).unwrap(), 0);
     assert!(recv(&rx).is_none());
 }
 
@@ -2646,10 +2653,10 @@ fn refresh_follows_the_configured_floor() {
     let t0 = Instant::now();
     let before = Duration::from_secs(30);
 
-    assert_eq!(seg.refresh(t0 + Duration::from_secs(60), before).unwrap(), 0, "not yet within 30 s of 100 s");
+    assert_eq!(refresh(&seg, t0 + Duration::from_secs(60), before).unwrap(), 0, "not yet within 30 s of 100 s");
     assert!(recv(&rx).is_none());
-    assert_eq!(seg.refresh(t0 + Duration::from_secs(70), before).unwrap(), 0, "a quarter of 100 s is less than 30 s: asked at 75");
-    assert_eq!(seg.refresh(t0 + Duration::from_secs(76), before).unwrap(), 3, "within a quarter of it");
+    assert_eq!(refresh(&seg, t0 + Duration::from_secs(70), before).unwrap(), 0, "a quarter of 100 s is less than 30 s: asked at 75");
+    assert_eq!(refresh(&seg, t0 + Duration::from_secs(76), before).unwrap(), 3, "within a quarter of it");
     assert!(recv(&rx).is_some());
 }
 
@@ -3098,6 +3105,29 @@ fn scale_of_what_a_full_interface_costs() {
 /// What reflecting costs: an interface that has heard `n` devices and is
 /// made to announce `n` more, from other interfaces, answering queries and
 /// hearing new devices. Run it like the other.
+/// What an upkeep costs when all the devices are in the last of their lives, where they are asked to
+/// answer again, and none is due: it looks at those that are due, which are held in the order of it, and
+/// not at the rest, so it costs the same however many there are. (The first, which asks them all, is what
+/// it costs to ask a device, for each.)
+#[test]
+#[ignore = "a measurement, not a check"]
+fn scale_of_an_upkeep_with_all_the_devices_in_the_window_to_be_asked_again() {
+    CHECKING.with(|checking| checking.set(false));
+    println!("{:>7} {:>14} {:>16}", "devices", "asking all us", "none due us");
+    for n in [128, 1023, 4096, 10_000] {
+        let seg = crowded(n);
+        // Their records last 300 seconds, and the last 30 are when they are asked to answer again.
+        let inside = Instant::now() + Duration::from_secs(285);
+        let started = std::time::Instant::now();
+        seg.upkeep(inside);
+        let asking = started.elapsed().as_secs_f64() * 1e6;
+        // All were asked, and none is due again for a few seconds.
+        let idle = micros(20, || seg.upkeep(inside));
+        println!("{n:>7} {asking:>14.0} {idle:>16.1}");
+        assert!(idle < 5.0, "an upkeep with none due looked at the devices: {idle} us for {n}");
+    }
+}
+
 #[test]
 #[ignore = "a measurement, not a check"]
 fn scale_of_what_a_full_interface_costs_to_reflect_with() {
@@ -3187,7 +3217,7 @@ fn the_next_deadline_is_the_earliest_of_expiry_refresh_and_reannounce() {
     assert_eq!(next_due(&seg), Some(expires - Duration::from_secs(60)));
 
     // ...until it was asked: then the gap (a quarter of the margin) has to pass.
-    seg.refresh(expires - Duration::from_secs(60), Duration::from_secs(60)).unwrap();
+    refresh(&seg, expires - Duration::from_secs(60), Duration::from_secs(60)).unwrap();
     assert_eq!(next_due(&seg), Some(expires - Duration::from_secs(45)));
 
     // A reflected device is due for re-announcement, and a failed one not before its retry.
@@ -3358,7 +3388,7 @@ fn a_margin_too_big_for_the_clock_neither_panics_nor_spins() {
     // quarters of the way in...
     let asked_at = Instant::now() + FLOOR * 3 / 4;
     assert!(next_due(&seg).unwrap() <= asked_at + Duration::from_millis(50));
-    assert!(seg.refresh(asked_at + Duration::from_secs(1), Duration::MAX).unwrap() > 0);
+    assert!(refresh(&seg, asked_at + Duration::from_secs(1), Duration::MAX).unwrap() > 0);
     assert!(recv(&rx).is_some());
     // ...once, and then not again until it has expired.
     assert_eq!(next_due(&seg), Some(expiry_of(&seg, "printer.local")));
@@ -3668,7 +3698,7 @@ fn each_device_is_asked_about_the_names_it_has_and_a_repeated_question_costs_not
 /// What `refresh` is asked at a time `secs` after `t0`, as the number of
 /// questions sent.
 fn asked_at(seg: &Interface, t0: Instant, secs: f64) -> usize {
-    seg.refresh(t0 + Duration::from_secs_f64(secs), Duration::from_secs(30)).unwrap()
+    refresh(seg, t0 + Duration::from_secs_f64(secs), Duration::from_secs(30)).unwrap()
 }
 
 fn refreshes_pending(seg: &Interface) -> usize {

@@ -148,9 +148,9 @@ fn the_tables_find_what_a_scan_of_the_devices_does_through_any_mix_of_changes() 
     assert_eq!(devices.next_due(), soonest.chain(asked_again).min());
     let running: Vec<Id> = devices.running_out(start + Duration::from_secs(100));
     assert_eq!(running.len(), devices.iter().filter(|e| e.soonest() <= start + Duration::from_secs(100)).count());
-    let before = Duration::from_secs(50);
-    let about = devices.about_to_run_out(start + Duration::from_secs(100), before);
-    let scan = devices.iter().filter(|e| e.soonest() > start + Duration::from_secs(100) && e.soonest() <= start + Duration::from_secs(150)).count();
-    assert_eq!(about.len(), scan);
+    let at = start + Duration::from_secs(100);
+    let due = devices.due_for_refresh(at);
+    let scan = devices.iter().filter(|e| devices.indexed(e).refresh_at.is_some_and(|asked| asked <= at)).count();
+    assert_eq!(due.len(), scan);
     assert!(devices.next_due().is_some());
 }
