@@ -38,6 +38,8 @@ pub enum ParseError {
     BadPointer,
     /// A name exceeded 255 bytes on the wire (this also catches pointer loops).
     NameTooLong,
+    /// A name was made through more compression pointers than a name has labels.
+    TooManyPointers,
     /// Record data did not match its declared length or type layout.
     BadRdata(&'static str),
 }
@@ -49,6 +51,7 @@ impl fmt::Display for ParseError {
             ParseError::BadLabel(b) => write!(f, "invalid label length byte {b:#04x}"),
             ParseError::BadPointer => write!(f, "invalid compression pointer"),
             ParseError::NameTooLong => write!(f, "name too long"),
+            ParseError::TooManyPointers => write!(f, "too many compression pointers in a name"),
             ParseError::BadRdata(what) => write!(f, "malformed {what} record data"),
         }
     }
@@ -57,6 +60,11 @@ impl fmt::Display for ParseError {
 impl core::error::Error for ParseError {}
 
 pub type Result<T> = core::result::Result<T, ParseError>;
+
+/// The most compression pointers a name may be made through: it has 127 labels
+/// at most, and a message whose pointers each lead to a label, as every
+/// encoder's do, needs no more.
+pub const MAX_POINTERS: usize = 127;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
@@ -572,6 +580,7 @@ impl Reader<'_> {
         let mut cursor = self.pos;
         let mut resume = None;
         let mut wire_len = 0usize;
+        let mut pointers = 0usize;
 
         loop {
             let len = *self.buf.get(cursor).ok_or(ParseError::Truncated)?;
@@ -611,6 +620,14 @@ impl Reader<'_> {
                     resume.get_or_insert(cursor + 2);
                     if target >= cursor {
                         return Err(ParseError::BadPointer);
+                    }
+                    // A pointer is for the labels it leads to, so a name has no
+                    // use for more than it has labels. Without this, a packet
+                    // of a chain of pointers, and of names that end in it,
+                    // costs thousands of steps for each name.
+                    pointers += 1;
+                    if pointers > MAX_POINTERS {
+                        return Err(ParseError::TooManyPointers);
                     }
                     cursor = target;
                 }

@@ -614,3 +614,91 @@ fn the_most_a_message_is_on_the_wire_is_never_less_than_it_is() {
     let plain = response(vec![record("a.local", RData::A(Ipv4Addr::LOCALHOST))]);
     assert_eq!(plain.encode().unwrap().len(), plain.len_at_most());
 }
+
+/// A packet whose first record has for data a name, `a`, and `chain` pointers,
+/// each to the one before; and the offset of the last of them, to be pointed to.
+fn pointer_chain(chain: usize) -> (Vec<u8>, usize) {
+    let mut data = vec![1, b'a', 0];
+    let first = 12 + 3 + 10; // where its data starts: a name of 3 bytes, and 10 of a record's fields
+    let mut last = first;
+    for _ in 0..chain {
+        let at = first + data.len();
+        data.extend(pointer(last));
+        last = at;
+    }
+    let mut p = header(0x8400, 0, 0);
+    rr(&mut p, &labels(&["x"]), 99, 1, 0, &data);
+    (p, last)
+}
+
+/// A name is made through as many pointers as it has labels at most, which is
+/// 127, and is not one if it takes more: no more is any encoder's, and a
+/// message of names that end in a long chain of them costs thousands of steps
+/// for each, otherwise.
+#[test]
+fn a_name_made_through_more_pointers_than_a_name_has_labels_is_not_one() {
+    // The name at the end is reached by the pointer that names it, and then each of the chain.
+    for (what, place) in [("owner", 0), ("PTR target", 1), ("SRV target", 2)] {
+        let parse = |chain: usize| {
+            let (mut p, last) = pointer_chain(chain);
+            let ptr = pointer(last);
+            let mut srv = vec![0, 0, 0, 0, 0, 80];
+            srv.extend(ptr);
+            match place {
+                0 => rr(&mut p, &ptr, 99, 1, 0, &[]),
+                1 => rr(&mut p, &labels(&["y"]), rtype::PTR, 1, 0, &ptr),
+                _ => rr(&mut p, &labels(&["y"]), rtype::SRV, 1, 0, &srv),
+            };
+            p[6..8].copy_from_slice(&2u16.to_be_bytes());
+            Message::parse(&p)
+        };
+        assert!(parse(MAX_POINTERS - 1).is_ok(), "{what}: {} pointers", MAX_POINTERS);
+        assert_eq!(parse(MAX_POINTERS), Err(ParseError::TooManyPointers), "{what}");
+        assert_eq!(parse(5000), Err(ParseError::TooManyPointers), "{what}");
+    }
+}
+
+/// What costs a name thousands of steps for each, and a packet of them
+/// 15 times what one without costs, is refused at the first.
+#[test]
+fn a_packet_of_names_that_end_in_a_chain_of_pointers_is_refused() {
+    let (mut p, last) = pointer_chain(2000);
+    let mut records = 1u16;
+    while p.len() + 12 <= 9000 {
+        rr(&mut p, &pointer(last), 99, 1, 0, &[]);
+        records += 1;
+    }
+    p[6..8].copy_from_slice(&records.to_be_bytes());
+    assert!(records > 300);
+    assert_eq!(Message::parse(&p), Err(ParseError::TooManyPointers));
+}
+
+/// Pointers that are not a chain are not counted against a name: a message of
+/// many names that point at one is as many names as there are.
+#[test]
+fn many_names_that_point_to_one_are_not_too_many_pointers() {
+    let (mut p, last) = pointer_chain(3);
+    for _ in 0..700 {
+        rr(&mut p, &pointer(last), 99, 1, 0, &[]);
+    }
+    p[6..8].copy_from_slice(&701u16.to_be_bytes());
+    assert_eq!(Message::parse(&p).unwrap().answers.len(), 701);
+}
+
+/// Names that each add a label to the one before, to the longest there can be,
+/// are what makes an encoder point the furthest back: it is no more than the
+/// labels of a name, which is what the decoder lets, so what is encoded is
+/// parsed.
+#[test]
+fn what_is_encoded_never_has_more_pointers_in_a_name_than_the_decoder_lets() {
+    let mut answers = Vec::new();
+    let mut name = String::from("local");
+    // 123 labels of one byte and "local" are 255 bytes with the zero.
+    for _ in 0..123 {
+        name = format!("x.{name}");
+        answers.push(record(&name, RData::A(Ipv4Addr::LOCALHOST)));
+    }
+    let msg = response(answers);
+    let bytes = msg.encode().unwrap();
+    assert_eq!(Message::parse(&bytes).unwrap(), msg);
+}
