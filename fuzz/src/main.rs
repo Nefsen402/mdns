@@ -3,18 +3,21 @@
 //! It builds the daemon on its own (a debug build, so that overflow checks
 //! and debug assertions are on), runs it in a network namespace of its own
 //! with one segment of two interfaces, and sends nothing but bogus devices on
-//! one: unparseable packets, impossible names and addresses, floods. None of
-//! them may come out on the other. Among them go canaries, well-formed
+//! one: unparseable packets, impossible names and addresses, floods, and
+//! pointers that go nowhere. None of them may come out on the other. Among
+//! them go canaries, well-formed
 //! devices that must come out, within a few seconds, to show that the daemon
 //! is still alive and reflecting. Every other canary speaks only IPv6, and
-//! every canary has to come out over both families.
+//! every canary has to come out over both families. The daemon's CPU time is
+//! measured too: a packet refused only after much work leaks nothing, and
+//! what it costs is all that shows it.
 //!
 //! It needs no privileges: it runs itself in a user namespace (`unshare -rn`)
 //! and the daemon in a network namespace within that.
 //!
 //! ```text
 //! cargo run --release -- [--seed N] [--duration SECS] [--rate PACKETS_PER_SEC]
-//!                        [--only unparseable,names,addresses,floods]
+//!                        [--only unparseable,names,addresses,floods,pointers]
 //!                        [--stop-on-first] [--daemon PATH]
 //! ```
 //!
@@ -61,6 +64,12 @@ const CANARY_TIMEOUT: Duration = Duration::from_secs(6);
 const FLOOD_BURST: usize = 250;
 const FLOOD_EVERY: Duration = Duration::from_secs(5);
 
+/// How much of a core the daemon may use over the run, as a percentage: what a
+/// packet is that is refused only after the work of it, which no one sees but by
+/// what it costs. The daemon, a debug build, uses 1 to 5% of one for what is sent;
+/// without a limit on the pointers of a name, 44% for the pointers alone.
+const CPU_LIMIT: f64 = 20.0;
+
 /// Time for late reflections after the last input.
 const GRACE: Duration = Duration::from_secs(3);
 
@@ -86,7 +95,7 @@ fn main() -> ExitCode {
             eprintln!("mdnsd-fuzz: {e}");
             eprintln!(
                 "usage: mdnsd-fuzz [--seed N] [--duration SECS] [--rate PACKETS_PER_SEC]\n                 \
-                 [--only unparseable,names,addresses,floods] [--stop-on-first] [--daemon PATH]"
+                 [--only unparseable,names,addresses,floods,pointers] [--stop-on-first] [--daemon PATH]"
             );
             return ExitCode::from(2);
         }
@@ -224,6 +233,7 @@ fn drive(opts: &Options, run: &Path, socket: &Path, daemon: &mut Child) -> Resul
         thread::sleep(TICK);
     }
     let rss_before = rss(daemon.id());
+    let cpu_before = cpu(daemon.id());
 
     let ledger = Arc::new(Mutex::new(Ledger::default()));
     let stop = Arc::new(AtomicBool::new(false));
@@ -261,10 +271,15 @@ fn drive(opts: &Options, run: &Path, socket: &Path, daemon: &mut Child) -> Resul
     let mut canary = 0u64;
     let (mut resent, mut late) = (HashSet::new(), HashSet::new());
     let mut exited = None;
+    // When the last input was sent, and the CPU the daemon had used by then.
+    let mut fed = None;
 
     loop {
         let now = Instant::now();
         let feeding = now < start + opts.duration;
+        if !feeding && fed.is_none() {
+            fed = Some((now, cpu(daemon.id())));
+        }
         if !feeding && now > start + opts.duration + GRACE {
             break;
         }
@@ -331,11 +346,23 @@ fn drive(opts: &Options, run: &Path, socket: &Path, daemon: &mut Child) -> Resul
     }
     let rss_after = if exited.is_none() { rss(daemon.id()) } else { None };
 
+    // What the daemon spent while it was sent inputs, as part of a core.
+    let used = match (cpu_before, fed) {
+        (Some(before), Some((end, Some(after)))) => Some((after.saturating_sub(before), end - start)),
+        _ => None,
+    };
+    if let Some((cpu, wall)) = used {
+        let percent = cpu.as_secs_f64() / wall.as_secs_f64() * 100.0;
+        if percent > CPU_LIMIT {
+            let last = inputs.len().checked_sub(1).map(|i| i as u64);
+            ledger.lock().unwrap().stalled(last, format!("the daemon used {percent:.0}% of a core over {:.0}s, more than {CPU_LIMIT:.0}%", wall.as_secs_f64()));
+        }
+    }
     let ledger = ledger.lock().unwrap();
-    report(opts, run, &ledger, &inputs, (rss_before, rss_after))
+    report(opts, run, &ledger, &inputs, (rss_before, rss_after), used)
 }
 
-fn report(opts: &Options, run: &Path, ledger: &Ledger, inputs: &[Input], rss: (Option<u64>, Option<u64>)) -> Result<ExitCode, String> {
+fn report(opts: &Options, run: &Path, ledger: &Ledger, inputs: &[Input], rss: (Option<u64>, Option<u64>), cpu: Option<(Duration, Duration)>) -> Result<ExitCode, String> {
     let mut sent: BTreeMap<&str, usize> = BTreeMap::new();
     for input in inputs {
         *sent.entry(input.category.label()).or_default() += 1;
@@ -355,6 +382,10 @@ fn report(opts: &Options, run: &Path, ledger: &Ledger, inputs: &[Input], rss: (O
         (Some(before), Some(after)) => println!("daemon memory: {before} kB before, {after} kB after"),
         (Some(before), None) => println!("daemon memory: {before} kB before; it was gone after"),
         _ => {}
+    }
+
+    if let Some((cpu, wall)) = cpu {
+        println!("daemon CPU: {} ms over {:.0}s, {:.1}% of a core", cpu.as_millis(), wall.as_secs_f64(), cpu.as_secs_f64() / wall.as_secs_f64() * 100.0);
     }
 
     let mut failures = File::create(run.join("failures.txt")).map_err(|e| e.to_string())?;
@@ -427,6 +458,17 @@ fn rss(pid: u32) -> Option<u64> {
     let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
     let line = status.lines().find(|l| l.starts_with("VmRSS:"))?;
     line.split_whitespace().nth(1)?.parse().ok()
+}
+
+/// How much CPU time process `pid` has used, as its user and system time.
+fn cpu(pid: u32) -> Option<Duration> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // After the name, which is in brackets and may have any in it: the state, then fields 4 and on.
+    let fields: Vec<&str> = stat[stat.rfind(')')? + 2..].split_whitespace().collect();
+    let ticks: u64 = fields.get(11)?.parse::<u64>().ok()? + fields.get(12)?.parse::<u64>().ok()?;
+    // SAFETY: sysconf only reads a constant.
+    let per_second = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as u64;
+    Some(Duration::from_millis(ticks * 1000 / per_second))
 }
 
 fn family(v6: bool) -> &'static str {
