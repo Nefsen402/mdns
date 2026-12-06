@@ -358,15 +358,21 @@ impl Inner {
         self.members.borrow().clone()
     }
 
+    /// The interface that is member `src`.
+    fn segment_at(&self, src: usize) -> Interface {
+        self.members.borrow()[src].segment.clone()
+    }
+
     fn handle(&self, segment: &Interface, event: Event) {
-        if let Some(src) = self.snapshot().iter().position(|m| m.segment.is(segment)) {
+        let src = self.members.borrow().iter().position(|m| m.segment.is(segment));
+        if let Some(src) = src {
             self.apply(src, event);
         }
     }
 
     /// Note what happened for the watches, before the reflecting.
     fn notify(&self, src: usize, event: &Event) {
-        let seg = self.snapshot().swap_remove(src).segment;
+        let seg = self.segment_at(src);
         let ttl = match event {
             Event::Removed(_) | Event::Question(_) => Duration::ZERO,
             Event::Added(device) | Event::Updated(device) => seg.lifetime_left(&device.borrow()),
@@ -383,7 +389,7 @@ impl Inner {
             return self.forward(src, questions);
         }
         self.notify(src, &event);
-        let from = self.snapshot().swap_remove(src).segment;
+        let from = self.segment_at(src);
         match &event {
             Event::Added(device) | Event::Updated(device) => self.relay(&from, device, false, None),
             Event::Removed(device) => self.relay(&from, device, true, None),

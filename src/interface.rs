@@ -404,7 +404,9 @@ impl Hosts {
 
     /// What the tables would hold of `host`.
     fn held_now(&self, host: &Host) -> Held {
-        let mut names = vec![hash_name(&self.hasher, &host.host)];
+        // Room for the usual, a host and a few services, with those it is reflected as.
+        let mut names = Vec::with_capacity(8);
+        names.push(hash_name(&self.hasher, &host.host));
         let hasher = &self.hasher;
         if let Some(shown) = &host.shown {
             shown.for_each_name(|name| names.push(hash_name(hasher, name)));
@@ -726,9 +728,10 @@ impl Remembered {
     /// Forget what was asked of `name`, of each of the types a question of it
     /// is asked in, so that it is asked again.
     fn forget(&mut self, name: &str, types: &[u16]) {
-        let name = name.to_ascii_lowercase();
+        let mut key = (name.to_ascii_lowercase(), 0);
         for &qtype in types {
-            self.seen.remove(&(name.clone(), qtype));
+            key.1 = qtype;
+            self.seen.remove(&key);
         }
     }
 

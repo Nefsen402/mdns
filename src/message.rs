@@ -11,6 +11,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 use core::net::IpAddr;
 
+use hashbrown::hash_map::Entry;
 use hashbrown::{HashMap, HashSet};
 
 use crate::codec::{self, rtype, Header, Message, Question, RData, Record};
@@ -145,10 +146,10 @@ fn rrsets(records: &[Record]) -> Vec<Vec<&Record>> {
     let mut at: HashMap<(u16, String), usize> = HashMap::new();
     let mut sets: Vec<Vec<&Record>> = Vec::new();
     for rec in records {
-        match at.get(&(rec.rtype(), rec.name.to_ascii_lowercase())) {
-            Some(&i) => sets[i].push(rec),
-            None => {
-                at.insert((rec.rtype(), rec.name.to_ascii_lowercase()), sets.len());
+        match at.entry((rec.rtype(), rec.name.to_ascii_lowercase())) {
+            Entry::Occupied(found) => sets[*found.get()].push(rec),
+            Entry::Vacant(room) => {
+                room.insert(sets.len());
                 sets.push(vec![rec]);
             }
         }

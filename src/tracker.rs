@@ -996,7 +996,7 @@ impl Devices {
             return Indexed { soonest: Some(entry.next_expiry()), refresh_at: self.refresh_at(entry), ..Indexed::default() };
         }
         let mut addrs: Vec<u64> = entry.device.borrow().addrs().map(|addr| hash_addr(&self.hasher, &addr)).collect();
-        let mut names = Vec::new();
+        let mut names = Vec::with_capacity(8);
         entry.device.borrow().for_each_name(&Advertise::ALL, |name| names.push(hash_name(&self.hasher, name)));
         for hashes in [&mut addrs, &mut names] {
             hashes.sort_unstable();
