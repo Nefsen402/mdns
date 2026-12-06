@@ -342,31 +342,28 @@ The number of devices each network hears of, from the other networks:
 | mdnsd, all | 40 | 21 | 21 | 41 |
 | Avahi | 40 | 21 | 21 | 41 |
 
-## Memory use
+## Performance
 
 Since this daemon carries a cache of every device, its memory usage grows per
 device. A simple packet reflector generally will be flat since it doesn't store
 anything. [`bench/bench.py`](bench/bench.py) measures it, with devices that each
 have a hostname, an address and one service, announced to one interface of a segment of
-two:
+two. One daemon is grown to 16384 devices, 256 at a time, and measured at each step.
+Note, that at 16k deovices, the daemon's work mostly turns into upkeeping the devices
+to make sure they're still active (asking the device to refresh itself over the
+network). For the purpose of the benchmark, upkeep is disabled.
 
-| Devices | Memory | Each device | total CPU | One more is reflected in |
-|--:|--:|--:|--:|--:|
-| 0 | 208 KiB | | | |
-| 100 | 368 KiB | 1.6 KiB | 3 ms | 0.14 ms |
-| 300 | 756 KiB | 1.8 KiB | 12 ms | 0.14 ms |
-| 600 | 1296 KiB | 1.8 KiB | 26 ms | 0.14 ms |
-| 900 | 1920 KiB | 1.9 KiB | 40 ms | 0.13 ms |
+![Five charts against the number of devices held, up to 16384. Memory held grows to 16.3 MiB, which is 1872 bytes a device at 256 devices and 955 at 16384. The CPU spent taking the devices in grows to 406 ms in all, between 21 and 30 microseconds for each device added. The median time to reflect one more device stays between 107 and 192 microseconds.](docs/benchmark.svg)
 
 Memory and total CPU grow in step with the number of devices, but time per device is
 kept flat. The daemon is designed to not not exhibit quadratic time complexity.
 
-These are synthetic devices on virtual links, from one run, so read them for how
-they grow, not as figures for a real network. To repeat it:
+These results are based on the release build on one machine, which by default has
+opt-level=z. To repeat them:
 
 ```
 cargo build --release
-python3 bench/bench.py target/release/mdnsd 100 300 600 900
+python3 bench/bench.py --singleton --no-refresh target/release/mdnsd $(seq 256 256 16384)
 ```
 
 ## Building and running

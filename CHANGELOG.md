@@ -11,6 +11,18 @@
   before there were levels. Under systemd each line carries its priority for the
   journal.
 
+#### Performance
+
+- Encoding a message takes about half the instructions, as a name is no longer
+  built in a buffer made afresh for each.
+- A service's fields are found without reading the others before them, which
+  was an eighth of the work with 900 devices. It costs 8 bytes more for each
+  service.
+- Fewer allocations for each event and device. Together with the above, 900
+  devices take about a quarter fewer instructions to take in.
+- Tightly pack some device level structures to reduce per-device memory usage.
+- Elimitate small quadtratic growth noticeable at device count > ~8000.
+
 ## 1.0.1
 
 #### Changed

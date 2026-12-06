@@ -1,0 +1,147 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 692" width="760" height="692" role="img" aria-labelledby="title desc">
+  <title id="title">What the daemon costs as it holds more devices</title>
+  <desc id="desc">One daemon grown to 16384 devices in steps of 256, measured at each step. It holds 16.3 MiB at 16384 devices and has spent 406 ms of CPU taking them in. Memory per device falls from 1872 bytes at 256 devices to 955 bytes at 16384. CPU to take in each added device stays between 21 and 30 microseconds. The median time for one more device to be reflected stays between 107 and 192 microseconds.</desc>
+  <style>
+    .bg { fill: #fcfcfb; }
+    .grid { stroke: #e1e0d9; stroke-width: 1; }
+    .axis { stroke: #c3c2b7; stroke-width: 1; }
+    .ink { fill: #0b0b0b; font: 600 14px system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .sub { fill: #52514e; font: 13px system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .tick { fill: #898781; font: 12px system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .s1 { stroke: #2a78d6; } .f1 { fill: #2a78d6; }
+    .s2 { stroke: #eb6834; } .f2 { fill: #eb6834; }
+    .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+    .dot { stroke: #fcfcfb; stroke-width: 2; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #1a1a19; }
+      .grid { stroke: #2c2c2a; }
+      .axis { stroke: #383835; }
+      .ink { fill: #f0efec; }
+      .sub { fill: #c3c2b7; }
+      .s1 { stroke: #3987e5; } .f1 { fill: #3987e5; }
+      .s2 { stroke: #d95926; } .f2 { fill: #d95926; }
+      .dot { stroke: #1a1a19; }
+    }
+  </style>
+  <rect class="bg" width="760" height="692"/>
+
+  <text class="ink" x="60" y="16">Memory held, MiB</text>
+  <line class="grid" x1="60" x2="644" y1="112.0" y2="112.0"/>
+  <text class="tick" x="52" y="116.0" text-anchor="end">0</text>
+  <line class="grid" x1="60" x2="644" y1="84.0" y2="84.0"/>
+  <text class="tick" x="52" y="88.0" text-anchor="end">8</text>
+  <line class="grid" x1="60" x2="644" y1="56.0" y2="56.0"/>
+  <text class="tick" x="52" y="60.0" text-anchor="end">16</text>
+  <line class="grid" x1="60" x2="644" y1="28.0" y2="28.0"/>
+  <text class="tick" x="52" y="32.0" text-anchor="end">24</text>
+  <line class="grid" x1="60.0" x2="60.0" y1="28" y2="112"/>
+  <text class="tick" x="60.0" y="130" text-anchor="middle">0</text>
+  <line class="grid" x1="206.0" x2="206.0" y1="28" y2="112"/>
+  <text class="tick" x="206.0" y="130" text-anchor="middle">4096</text>
+  <line class="grid" x1="352.0" x2="352.0" y1="28" y2="112"/>
+  <text class="tick" x="352.0" y="130" text-anchor="middle">8192</text>
+  <line class="grid" x1="498.0" x2="498.0" y1="28" y2="112"/>
+  <text class="tick" x="498.0" y="130" text-anchor="middle">12288</text>
+  <line class="grid" x1="644.0" x2="644.0" y1="28" y2="112"/>
+  <text class="tick" x="644.0" y="130" text-anchor="middle">16384</text>
+  <line class="axis" x1="60" x2="644" y1="112" y2="112"/>
+  <polyline class="line s1" points="60.0,111.3 69.1,109.7 78.2,108.1 87.4,107.4 96.5,105.7 105.6,104.7 114.8,103.5 123.9,101.1 133.0,100.2 142.1,99.1 151.2,98.0 160.4,96.8 169.5,95.8 178.6,94.7 187.8,91.4 196.9,90.3 206.0,89.2 215.1,88.1 224.2,87.3 233.4,86.7 242.5,86.1 251.6,85.5 260.8,84.9 269.9,84.3 279.0,83.8 288.1,83.2 297.2,82.6 306.4,80.0 315.5,79.5 324.6,79.0 333.8,78.3 342.9,77.8 352.0,77.2 361.1,76.7 370.2,76.1 379.4,75.5 388.5,74.9 397.6,74.4 406.8,73.8 415.9,73.2 425.0,72.6 434.1,72.0 443.2,71.4 452.4,70.8 461.5,70.2 470.6,69.6 479.8,69.1 488.9,68.5 498.0,67.9 507.1,67.3 516.2,66.7 525.4,66.1 534.5,65.5 543.6,60.7 552.8,60.5 561.9,60.1 571.0,59.6 580.1,59.0 589.2,58.4 598.4,57.9 607.5,57.1 616.6,56.7 625.8,56.2 634.9,55.6 644.0,55.0"/>
+  <circle class="dot f1" cx="644.0" cy="55.0" r="4"/>
+  <text class="sub" x="654.0" y="59.0">16.3</text>
+  <text class="ink" x="60" y="152">Memory per device, bytes</text>
+  <line class="grid" x1="60" x2="644" y1="248.0" y2="248.0"/>
+  <text class="tick" x="52" y="252.0" text-anchor="end">0</text>
+  <line class="grid" x1="60" x2="644" y1="213.0" y2="213.0"/>
+  <text class="tick" x="52" y="217.0" text-anchor="end">1000</text>
+  <line class="grid" x1="60" x2="644" y1="178.0" y2="178.0"/>
+  <text class="tick" x="52" y="182.0" text-anchor="end">2000</text>
+  <line class="grid" x1="60.0" x2="60.0" y1="164" y2="248"/>
+  <text class="tick" x="60.0" y="266" text-anchor="middle">0</text>
+  <line class="grid" x1="206.0" x2="206.0" y1="164" y2="248"/>
+  <text class="tick" x="206.0" y="266" text-anchor="middle">4096</text>
+  <line class="grid" x1="352.0" x2="352.0" y1="164" y2="248"/>
+  <text class="tick" x="352.0" y="266" text-anchor="middle">8192</text>
+  <line class="grid" x1="498.0" x2="498.0" y1="164" y2="248"/>
+  <text class="tick" x="498.0" y="266" text-anchor="middle">12288</text>
+  <line class="grid" x1="644.0" x2="644.0" y1="164" y2="248"/>
+  <text class="tick" x="644.0" y="266" text-anchor="middle">16384</text>
+  <line class="axis" x1="60" x2="644" y1="248" y2="248"/>
+  <polyline class="line s1" points="69.1,182.5 78.2,185.2 87.4,197.6 96.5,194.3 105.6,196.9 114.8,198.3 123.9,192.2 133.0,194.9 142.1,196.3 151.2,197.3 160.4,197.7 169.5,198.5 178.6,199.1 187.8,193.8 196.9,194.6 206.0,195.4 215.1,196.0 224.2,197.2 233.4,198.7 242.5,200.0 251.6,201.2 260.8,202.3 269.9,203.3 279.0,204.3 288.1,205.2 297.2,205.9 306.4,203.9 315.5,204.8 324.6,205.6 333.8,206.1 342.9,206.9 352.0,207.5 361.1,208.0 370.2,208.6 379.4,209.1 388.5,209.6 397.6,210.0 406.8,210.4 415.9,210.8 425.0,211.2 434.1,211.5 443.2,211.9 452.4,212.2 461.5,212.5 470.6,212.8 479.8,213.1 488.9,213.3 498.0,213.6 507.1,213.8 516.2,214.1 525.4,214.3 534.5,214.5 543.6,211.7 552.8,212.2 561.9,212.6 571.0,212.9 580.1,213.1 589.2,213.3 598.4,213.6 607.5,213.6 616.6,214.0 625.8,214.2 634.9,214.4 644.0,214.6"/>
+  <circle class="dot f1" cx="644.0" cy="214.6" r="4"/>
+  <text class="sub" x="654.0" y="218.6">955</text>
+  <text class="sub" x="83.1" y="172.5">1872</text>
+  <text class="ink" x="60" y="288">CPU spent taking the devices in, in all, ms</text>
+  <line class="grid" x1="60" x2="644" y1="384.0" y2="384.0"/>
+  <text class="tick" x="52" y="388.0" text-anchor="end">0</text>
+  <line class="grid" x1="60" x2="644" y1="342.0" y2="342.0"/>
+  <text class="tick" x="52" y="346.0" text-anchor="end">250</text>
+  <line class="grid" x1="60" x2="644" y1="300.0" y2="300.0"/>
+  <text class="tick" x="52" y="304.0" text-anchor="end">500</text>
+  <line class="grid" x1="60.0" x2="60.0" y1="300" y2="384"/>
+  <text class="tick" x="60.0" y="402" text-anchor="middle">0</text>
+  <line class="grid" x1="206.0" x2="206.0" y1="300" y2="384"/>
+  <text class="tick" x="206.0" y="402" text-anchor="middle">4096</text>
+  <line class="grid" x1="352.0" x2="352.0" y1="300" y2="384"/>
+  <text class="tick" x="352.0" y="402" text-anchor="middle">8192</text>
+  <line class="grid" x1="498.0" x2="498.0" y1="300" y2="384"/>
+  <text class="tick" x="498.0" y="402" text-anchor="middle">12288</text>
+  <line class="grid" x1="644.0" x2="644.0" y1="300" y2="384"/>
+  <text class="tick" x="644.0" y="402" text-anchor="middle">16384</text>
+  <line class="axis" x1="60" x2="644" y1="384" y2="384"/>
+  <polyline class="line s1" points="60.0,384.0 69.1,382.8 78.2,381.6 87.4,380.5 96.5,379.3 105.6,378.1 114.8,377.0 123.9,375.7 133.0,374.6 142.1,373.4 151.2,372.3 160.4,371.0 169.5,369.8 178.6,368.6 187.8,367.3 196.9,366.1 206.0,364.9 215.1,363.7 224.2,362.7 233.4,361.7 242.5,360.8 251.6,359.8 260.8,358.8 269.9,357.8 279.0,356.8 288.1,355.8 297.2,354.7 306.4,353.7 315.5,352.7 324.6,351.7 333.8,350.8 342.9,349.8 352.0,348.8 361.1,347.8 370.2,346.7 379.4,345.7 388.5,344.6 397.6,343.4 406.8,342.4 415.9,341.4 425.0,340.2 434.1,339.2 443.2,338.3 452.4,337.3 461.5,336.2 470.6,335.2 479.8,334.1 488.9,333.1 498.0,332.1 507.1,331.1 516.2,330.1 525.4,329.1 534.5,328.1 543.6,327.0 552.8,326.0 561.9,325.0 571.0,324.0 580.1,323.0 589.2,322.0 598.4,321.0 607.5,320.0 616.6,319.0 625.8,317.9 634.9,316.9 644.0,315.8"/>
+  <circle class="dot f1" cx="644.0" cy="315.8" r="4"/>
+  <text class="sub" x="654.0" y="319.8">406</text>
+  <text class="ink" x="60" y="424">CPU to take in each device added, µs</text>
+  <line class="grid" x1="60" x2="644" y1="520.0" y2="520.0"/>
+  <text class="tick" x="52" y="524.0" text-anchor="end">0</text>
+  <line class="grid" x1="60" x2="644" y1="478.0" y2="478.0"/>
+  <text class="tick" x="52" y="482.0" text-anchor="end">25</text>
+  <line class="grid" x1="60" x2="644" y1="436.0" y2="436.0"/>
+  <text class="tick" x="52" y="440.0" text-anchor="end">50</text>
+  <line class="grid" x1="60.0" x2="60.0" y1="436" y2="520"/>
+  <text class="tick" x="60.0" y="538" text-anchor="middle">0</text>
+  <line class="grid" x1="206.0" x2="206.0" y1="436" y2="520"/>
+  <text class="tick" x="206.0" y="538" text-anchor="middle">4096</text>
+  <line class="grid" x1="352.0" x2="352.0" y1="436" y2="520"/>
+  <text class="tick" x="352.0" y="538" text-anchor="middle">8192</text>
+  <line class="grid" x1="498.0" x2="498.0" y1="436" y2="520"/>
+  <text class="tick" x="498.0" y="538" text-anchor="middle">12288</text>
+  <line class="grid" x1="644.0" x2="644.0" y1="436" y2="520"/>
+  <text class="tick" x="644.0" y="538" text-anchor="middle">16384</text>
+  <line class="axis" x1="60" x2="644" y1="520" y2="520"/>
+  <polyline class="line s1" points="69.1,473.8 78.2,473.5 87.4,475.9 96.5,473.7 105.6,474.3 114.8,474.1 123.9,472.2 133.0,475.5 142.1,473.9 151.2,474.4 160.4,471.9 169.5,471.7 178.6,472.3 187.8,468.8 196.9,474.8 206.0,472.0 215.1,474.3 224.2,482.1 233.4,480.6 242.5,483.8 251.6,481.4 260.8,480.3 269.9,480.8 279.0,482.2 288.1,480.5 297.2,478.5 306.4,480.4 315.5,481.3 324.6,481.4 333.8,481.1 342.9,481.7 352.0,480.9 361.1,481.6 370.2,477.8 379.4,479.5 388.5,476.7 397.6,475.2 406.8,480.5 415.9,481.5 425.0,473.8 434.1,480.9 443.2,484.6 452.4,481.2 461.5,474.8 470.6,480.2 479.8,479.1 488.9,480.9 498.0,481.2 507.1,479.7 516.2,481.2 525.4,480.2 534.5,480.5 543.6,480.0 552.8,480.2 561.9,479.8 571.0,480.0 580.1,480.9 589.2,481.0 598.4,480.9 607.5,481.5 616.6,480.7 625.8,478.6 634.9,480.7 644.0,477.9"/>
+  <circle class="dot f1" cx="644.0" cy="477.9" r="4"/>
+  <text class="sub" x="654.0" y="481.9">25</text>
+  <text class="sub" x="187.8" y="458.8" text-anchor="middle">30</text>
+  <text class="ink" x="60" y="560">Time to reflect one more device, µs</text>
+  <line class="grid" x1="60" x2="644" y1="656.0" y2="656.0"/>
+  <text class="tick" x="52" y="660.0" text-anchor="end">0</text>
+  <line class="grid" x1="60" x2="644" y1="635.0" y2="635.0"/>
+  <text class="tick" x="52" y="639.0" text-anchor="end">100</text>
+  <line class="grid" x1="60" x2="644" y1="614.0" y2="614.0"/>
+  <text class="tick" x="52" y="618.0" text-anchor="end">200</text>
+  <line class="grid" x1="60" x2="644" y1="593.0" y2="593.0"/>
+  <text class="tick" x="52" y="597.0" text-anchor="end">300</text>
+  <line class="grid" x1="60" x2="644" y1="572.0" y2="572.0"/>
+  <text class="tick" x="52" y="576.0" text-anchor="end">400</text>
+  <line class="grid" x1="60.0" x2="60.0" y1="572" y2="656"/>
+  <text class="tick" x="60.0" y="674" text-anchor="middle">0</text>
+  <line class="grid" x1="206.0" x2="206.0" y1="572" y2="656"/>
+  <text class="tick" x="206.0" y="674" text-anchor="middle">4096</text>
+  <line class="grid" x1="352.0" x2="352.0" y1="572" y2="656"/>
+  <text class="tick" x="352.0" y="674" text-anchor="middle">8192</text>
+  <line class="grid" x1="498.0" x2="498.0" y1="572" y2="656"/>
+  <text class="tick" x="498.0" y="674" text-anchor="middle">12288</text>
+  <line class="grid" x1="644.0" x2="644.0" y1="572" y2="656"/>
+  <text class="tick" x="644.0" y="674" text-anchor="middle">16384</text>
+  <line class="axis" x1="60" x2="644" y1="656" y2="656"/>
+  <text class="tick" x="674" y="674">devices</text>
+  <polyline class="line s1" points="69.1,632.4 78.2,630.9 87.4,630.5 96.5,630.2 105.6,628.2 114.8,629.9 123.9,630.7 133.0,631.4 142.1,631.2 151.2,631.2 160.4,630.5 169.5,630.4 178.6,632.4 187.8,630.6 196.9,632.3 206.0,632.9 215.1,631.6 224.2,633.3 233.4,632.4 242.5,633.0 251.6,632.9 260.8,631.9 269.9,632.4 279.0,630.6 288.1,631.7 297.2,632.2 306.4,629.0 315.5,631.4 324.6,628.3 333.8,629.9 342.9,629.6 352.0,631.8 361.1,627.3 370.2,615.7 379.4,628.2 388.5,630.5 397.6,628.0 406.8,630.5 415.9,628.2 425.0,628.2 434.1,628.0 443.2,619.3 452.4,628.3 461.5,630.7 470.6,629.1 479.8,631.4 488.9,630.7 498.0,631.8 507.1,630.7 516.2,631.3 525.4,630.8 534.5,630.7 543.6,633.6 552.8,632.2 561.9,630.5 571.0,629.3 580.1,631.8 589.2,631.8 598.4,632.5 607.5,631.7 616.6,632.9 625.8,630.4 634.9,630.8 644.0,629.0"/>
+  <circle class="dot f1" cx="644.0" cy="629.0" r="4"/>
+  <polyline class="line s2" points="69.1,630.2 78.2,625.1 87.4,625.5 96.5,628.2 105.6,627.3 114.8,618.8 123.9,624.5 133.0,627.6 142.1,627.9 151.2,626.5 160.4,627.0 169.5,625.7 178.6,586.0 187.8,626.4 196.9,627.1 206.0,629.1 215.1,628.2 224.2,631.8 233.4,624.2 242.5,630.4 251.6,630.1 260.8,621.6 269.9,629.3 279.0,606.1 288.1,620.2 297.2,618.8 306.4,620.8 315.5,628.4 324.6,625.0 333.8,621.4 342.9,607.1 352.0,620.3 361.1,606.2 370.2,611.2 379.4,619.4 388.5,616.0 397.6,611.8 406.8,628.2 415.9,614.9 425.0,628.0 434.1,617.0 443.2,600.9 452.4,616.3 461.5,629.7 470.6,587.6 479.8,620.1 488.9,618.2 498.0,586.2 507.1,628.6 516.2,629.0 525.4,629.2 534.5,581.2 543.6,631.9 552.8,629.8 561.9,620.5 571.0,605.7 580.1,630.2 589.2,625.4 598.4,628.9 607.5,628.0 616.6,630.9 625.8,625.1 634.9,628.3 644.0,585.2"/>
+  <circle class="dot f2" cx="644.0" cy="585.2" r="4"/>
+  <text class="sub" x="654.0" y="581.2">p90 337</text>
+  <text class="sub" x="654.0" y="641.0">median 129</text>
+  <circle class="f1" cx="544" cy="555" r="4"/><text class="sub" x="553" y="560">median</text>
+  <circle class="f2" cx="614" cy="555" r="4"/><text class="sub" x="623" y="560">p90</text>
+</svg>
