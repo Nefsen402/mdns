@@ -267,12 +267,18 @@ impl Message {
 /// point to: the offset of each, by a hash of its bytes on the wire. What a
 /// hash finds is looked at before it is pointed to, so a name is pointed to
 /// only where it was written in the case it has, not changed to another's.
-struct Names(HashMap<u64, u16>);
+struct Names {
+    seen: HashMap<u64, u16>,
+    /// The name being written, and what each end of it hashes to, kept here to be
+    /// written over by the next and not made again (they are a kilobyte and a half).
+    wire: Wire,
+    hashes: [u64; 128],
+}
 
 impl Names {
     /// Room for a message of a few records, so that it need not grow.
     fn new() -> Names {
-        Names(HashMap::with_capacity(32))
+        Names { seen: HashMap::with_capacity(32), wire: Wire::new(), hashes: [ROOT; 128] }
     }
 }
 
@@ -325,42 +331,46 @@ struct Wire {
 }
 
 impl Wire {
-    /// `name` split on its unescaped dots, the escaping done when parsing
-    /// undone, as the first label that is wrong, or its length, says.
-    fn new(name: &str) -> core::result::Result<Wire, EncodeError> {
-        let mut wire = Wire { bytes: [0; 256], starts: [0; 128], len: 0, count: 0, label: 0 };
+    fn new() -> Wire {
+        Wire { bytes: [0; 256], starts: [0; 128], len: 0, count: 0, label: 0 }
+    }
+
+    /// Become `name` split on its unescaped dots, the escaping done when parsing
+    /// undone, or the first label that is wrong, or its length, says what is wrong.
+    fn set(&mut self, name: &str) -> core::result::Result<(), EncodeError> {
+        (self.len, self.count, self.label) = (0, 0, 0);
         let name = name.strip_suffix('.').unwrap_or(name);
         let mut error = None;
-        if !name.is_empty() && !name.contains('\\') {
-            // Nothing to undo: the labels are what is between the dots.
-            for label in name.split('.') {
-                wire.begin();
-                label.bytes().for_each(|b| wire.push(b));
-                error = error.or(wire.end());
-            }
-        } else if !name.is_empty() {
+        if !name.is_empty() {
+            // Bytes are as good as chars here: neither `\` nor `.` is part of a longer character.
             let mut escaped = false;
-            wire.begin();
-            for c in name.chars() {
-                match c {
-                    '\\' if !escaped => escaped = true,
-                    '.' if !escaped => {
-                        error = error.or(wire.end());
-                        wire.begin();
+            self.begin();
+            for b in name.bytes() {
+                match b {
+                    b'\\' if !escaped => escaped = true,
+                    b'.' if !escaped => {
+                        error = error.or(self.end());
+                        self.begin();
                     }
                     _ => {
                         escaped = false;
-                        c.encode_utf8(&mut [0; 4]).bytes().for_each(|b| wire.push(b));
+                        self.push(b);
                     }
                 }
             }
-            error = error.or(wire.end());
+            error = error.or(self.end());
         }
         match error {
             Some(error) => Err(error),
             // With the zero that ends it.
-            None if wire.len + 1 > 255 => Err(EncodeError::NameTooLong),
-            None => Ok(wire),
+            None if self.len + 1 > 255 => Err(EncodeError::NameTooLong),
+            None => {
+                // The zero that ends it: the bytes were not cleared for the name before.
+                if let Some(at) = self.bytes.get_mut(self.len) {
+                    *at = 0;
+                }
+                Ok(())
+            }
         }
     }
 
@@ -409,22 +419,24 @@ impl Wire {
 /// Write `name`, pointing to an earlier one that it ends like if `compress`,
 /// and make what is written of it known to the names after.
 fn put_name(out: &mut Vec<u8>, names: &mut Names, name: &str, compress: bool) -> core::result::Result<(), EncodeError> {
-    let wire = Wire::new(name)?;
+    let Names { seen, wire, hashes } = names;
+    wire.set(name)?;
     // What each end of the name hashes to, from the last label back.
-    let mut hashes = [ROOT; 128];
+    let mut rest = ROOT;
     for at in (0..wire.count).rev() {
-        hashes[at] = hash(wire.label(at), hashes.get(at + 1).copied().unwrap_or(ROOT));
+        rest = hash(wire.label(at), rest);
+        hashes[at] = rest;
     }
     let pointed = if compress {
         (0..wire.count).find_map(|at| {
-            names.0.get(&hashes[at]).filter(|&&found| written_as(out, found as usize, wire.from(at))).map(|&found| (at, found))
+            seen.get(&hashes[at]).filter(|&&found| written_as(out, found as usize, wire.from(at))).map(|&found| (at, found))
         })
     } else {
         None
     };
     for (at, &end) in hashes.iter().enumerate().take(pointed.map_or(wire.count, |(at, _)| at)) {
         if out.len() <= MAX_POINTER {
-            names.0.entry(end).or_insert(out.len() as u16);
+            seen.entry(end).or_insert(out.len() as u16);
         }
         out.extend(wire.label(at));
     }
