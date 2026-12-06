@@ -34,7 +34,10 @@ a device is: what a version that takes the device to be whoever sent the packet
 
 It needs no privileges: it runs itself in a user and network namespace, as the
 fuzzer does, and the daemon in a second network namespace of its own, with the
-two interfaces. N stays under 1000: an interface remembers 1024 devices.
+two interfaces. The daemon is told `MaxDevices=` of all that a run announces (N, and
+the few that show it is ready and that are asked after), so that N may be as many as is
+wanted: with the default of 1024 it would turn away what was beyond that, and what is
+measured would be nothing. With --own-address, N is at most 9000.
 
 Because it only talks to the daemon over the network, it works on any version:
 build each from its own checkout (`git worktree add DIR COMMIT`, `cargo build
@@ -60,6 +63,7 @@ GROUP = "224.0.0.251"
 PORT = 5353
 SENDERS = 20
 RATE = 500  # packets a second while filling
+READY_TRIES = 120  # devices announced, at most, to see that the daemon reflects anything
 OWN_ADDRESS = os.environ.get("BENCH_OWN_ADDRESS") == "1"
 UNICAST = os.environ.get("BENCH_UNICAST") == "1"
 LISTEN = os.environ.get("BENCH_LISTEN", "multicast")
@@ -75,7 +79,7 @@ PREFIX = 16 if OWN_ADDRESS else 24
 
 def device_addr(i):
     """The address a device is sent from, and announces, if it has its own."""
-    if i < 4000:
+    if i < 9000:
         # Not 10.0.1.x, nor 10.0.2.x, which are the two interfaces' own networks.
         return f"10.0.{10 + i // 250}.{1 + i % 250}"
     if i < 100000:
@@ -278,7 +282,9 @@ def run_once(daemon, n, probes, rundir):
     resource.setrlimit(resource.RLIMIT_NOFILE, (resource.getrlimit(resource.RLIMIT_NOFILE)[1],) * 2)
     conf = os.path.join(rundir, "mdnsd.conf")
     with open(conf, "w") as f:
-        f.write(f"[Interface]\nIPv4={LISTEN}\nIPv6=off\n[Ipc]\nSocket={rundir}/mdnsd.sock\n[Segment]\nName=bench\nInterfaces=mdns-a,mdns-b\n")
+        # Room for all that is announced: N, the devices that show it is ready, and those that are probed.
+        room = n + READY_TRIES + probes
+        f.write(f"[Interface]\nIPv4={LISTEN}\nIPv6=off\nMaxDevices={room}\n[Ipc]\nSocket={rundir}/mdnsd.sock\n[Segment]\nName=bench\nInterfaces=mdns-a,mdns-b\n")
     for iface in ("mdns-a", "mdns-b", "fuzz-a", "fuzz-b"):
         sh("ip", "link", "del", iface, check=False)
     sh("ip", "link", "add", "mdns-a", "type", "veth", "peer", "name", "fuzz-a")
@@ -300,7 +306,7 @@ def run_once(daemon, n, probes, rundir):
     if OWN_ADDRESS and OFFLINK:
         batch = "".join(f"addr add 192.168.77.{k}/24 dev fuzz-a\n" for k in range(1, 251))
     elif OWN_ADDRESS:
-        wanted = list(range(n)) + list(range(9000, 9120)) + list(range(100000, 100000 + probes))
+        wanted = list(range(n)) + list(range(9000, 9000 + READY_TRIES)) + list(range(100000, 100000 + probes))
         batch = "".join(f"addr add {device_addr(i)}/16 dev fuzz-a\n" for i in wanted)
     else:
         batch = "".join(f"addr add 10.0.1.{100 + k}/24 dev fuzz-a\n" for k in range(SENDERS))
@@ -323,7 +329,7 @@ def run_once(daemon, n, probes, rundir):
 def measure(proc, listener, socks, n, probes):
     # Ready when a device is reflected.
     ready, started = False, time.perf_counter()
-    for k in range(120):
+    for k in range(READY_TRIES):
         socks.announce(9000 + k)
         if wait_for(listener, [f"h{9000 + k}.local"], 0.5):
             ready = True
