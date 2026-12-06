@@ -1048,6 +1048,19 @@ class Startup(Case):
                 self.assertNotEqual(r.returncode, 0, r.stderr)
                 self.assertRegex(r.stderr, pattern)
 
+    def test_the_version_is_said_by_both_and_nothing_is_run(self):
+        import re
+        crate = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Cargo.toml")
+        with open(crate) as f:
+            version = re.search(r'^version = "(.*)"', f.read(), re.M).group(1)
+        for name, binary in (("mdnsd", BINARY), ("mdnsctl", CTL)):
+            if binary is None:
+                continue
+            for flag in ("--version", "-V"):
+                with self.subTest(name=name, flag=flag):
+                    r = subprocess.run([binary, flag], capture_output=True, text=True, timeout=10)
+                    self.assertEqual((r.returncode, r.stdout, r.stderr), (0, f"{name} {version}\n", ""))
+
     def test_a_missing_config_is_said_so(self):
         r = subprocess.run([BINARY, os.path.join(self.lab.dir, "nothere.conf")], capture_output=True, text=True, timeout=10)
         self.assertNotEqual(r.returncode, 0)

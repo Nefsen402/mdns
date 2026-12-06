@@ -79,12 +79,18 @@ pub struct Group {
 }
 
 fn daemon(args: Vec<String>) -> Result<()> {
-    let signals = signal::install().context("handling shutdown signals")?;
-
-    let Some(path) = config_path(args)? else {
-        println!("usage: mdnsd [config-file]  (default {})", config::DEFAULT_PATH);
-        return Ok(());
+    let path = match command(args)? {
+        Command::Run(path) => path,
+        Command::Help => {
+            println!("usage: mdnsd [-h] [-V] [config-file]  (default {})", config::DEFAULT_PATH);
+            return Ok(());
+        }
+        Command::Version => {
+            println!("mdnsd {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
     };
+    let signals = signal::install().context("handling shutdown signals")?;
     let config = Config::load(&path)?;
 
     // What any interface uses, for what is shared by them all: those that are
@@ -584,19 +590,26 @@ impl Iface {
     }
 }
 
-/// The configuration file the command line names, or the default; `None` if
-/// it asks for help.
-fn config_path(args: Vec<String>) -> Result<Option<String>, args::Error> {
+/// What the command line asks for.
+enum Command {
+    /// To run, with the configuration file it names, or the default.
+    Run(String),
+    Help,
+    Version,
+}
+
+fn command(args: Vec<String>) -> Result<Command, args::Error> {
     let mut parser = args::Parser::new(args);
     let mut path = None;
     while let Some(arg) = parser.next()? {
         match arg {
-            args::Arg::Short('h') | args::Arg::Long("help") => return Ok(None),
+            args::Arg::Short('h') | args::Arg::Long("help") => return Ok(Command::Help),
+            args::Arg::Short('V') | args::Arg::Long("version") => return Ok(Command::Version),
             args::Arg::Value(word) if path.is_none() => path = Some(word),
             arg => return Err(arg.unexpected()),
         }
     }
-    Ok(Some(path.unwrap_or_else(|| config::DEFAULT_PATH.to_string())))
+    Ok(Command::Run(path.unwrap_or_else(|| config::DEFAULT_PATH.to_string())))
 }
 
 /// The event loop: read what `links` hear, follow what netlink reports for

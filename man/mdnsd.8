@@ -3,6 +3,7 @@
 mdnsd \- mDNS discovery and reflection daemon
 .SH SYNOPSIS
 .B mdnsd
+[\fB\-hV\fR]
 [\fIconfig-file\fR]
 .SH DESCRIPTION
 .B mdnsd
@@ -245,6 +246,12 @@ uses to list segments, devices and timers, and to follow devices as they appear 
 Read the configuration from this file instead of
 .IR /etc/mdnsd.conf .
 The configuration is read once at startup; restart the daemon to apply changes.
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Show usage and exit.
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+Show the version and exit.
 .SH SIGNALS
 .TP
 .BR SIGTERM ", " SIGINT
