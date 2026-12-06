@@ -26,7 +26,9 @@ test-clock = []
 anyhow = { version = "1.0.104", default-features = false }
 hashbrown = { version = "0.17", default-features = false, features = ["default-hasher"] }
 libc = "0.2.191"
-rustix = { version = "1.1.6", default-features = false, features = ["alloc", "fs", "net", "pipe", "process", "stdio", "time"] }
+# Through libc, which the daemon links anyway: smaller than rustix's own system
+# calls, and what valgrind and the BSDs' builds run alike.
+rustix = { version = "1.1.6", default-features = false, features = ["alloc", "fs", "net", "pipe", "process", "stdio", "time", "use-libc"] }
 # Without std, for mdnsctl: alloc is all it needs, preserve_order included.
 serde_json = { version = "1.0.154", default-features = false, features = ["alloc", "preserve_order"] }
 
