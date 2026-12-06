@@ -2,15 +2,17 @@
 //!
 //! It builds the daemon on its own (a debug build, so that overflow checks
 //! and debug assertions are on), runs it in a network namespace of its own
-//! with one segment of two interfaces, and sends nothing but bogus devices on
-//! one: unparseable packets, impossible names and addresses, floods, and
-//! pointers that go nowhere. None of them may come out on the other. Among
-//! them go canaries, well-formed
-//! devices that must come out, within a few seconds, to show that the daemon
-//! is still alive and reflecting. Every other canary speaks only IPv6, and
-//! every canary has to come out over both families. The daemon's CPU time is
-//! measured too: a packet refused only after much work leaks nothing, and
-//! what it costs is all that shows it.
+//! with one segment of three interfaces, and sends nothing but bogus devices on
+//! the first: unparseable packets, impossible names and addresses, floods, and
+//! pointers that go nowhere. None of them may come out on the second, and of
+//! the floods, which are well formed, no more than an interface remembers
+//! (`MaxDevices=`, which the fuzzer sets) may. Among them go canaries, on the
+//! third: well-formed devices that must come out on the second, within a few
+//! seconds, to show that the daemon is still alive and reflecting, though the
+//! first, whose list the bogus devices fill, can learn of no more. Every other
+//! canary speaks only IPv6, and every canary has to come out over both
+//! families. The daemon's CPU time is measured too: a packet refused only after
+//! much work leaks nothing, and what it costs is all that shows it.
 //!
 //! It needs no privileges: it runs itself in a user namespace (`unshare -rn`)
 //! and the daemon in a network namespace within that.
@@ -198,7 +200,14 @@ fn fuzz(opts: &Options) -> Result<ExitCode, String> {
     let config = run.join("mdnsd.conf");
     std::fs::write(
         &config,
-        format!("[Ipc]\nSocket={}\n\n[Segment]\nName=fuzz\nInterfaces={},{}\n", socket.display(), net::DAEMON_A, net::DAEMON_B),
+        format!(
+            "[Ipc]\nSocket={}\n\n[Interface]\nMaxDevices={}\n\n[Segment]\nName=fuzz\nInterfaces={},{},{}\n",
+            socket.display(),
+            watch::MAX_DEVICES,
+            net::DAEMON_A,
+            net::DAEMON_B,
+            net::DAEMON_C
+        ),
     )
     .map_err(|e| e.to_string())?;
 
@@ -253,7 +262,7 @@ fn drive(opts: &Options, run: &Path, socket: &Path, daemon: &mut Child) -> Resul
 
     let send_canary = |k: u64| {
         // A packet refused is a canary late, which the ledger will notice.
-        if let Ok((socket, to)) = net::sender_from(net::FUZZ_A, bogus::canary_addr(k)) {
+        if let Ok((socket, to)) = net::sender_from(net::FUZZ_C, bogus::canary_addr(k)) {
             let _ = socket.send_to(&bogus::canary(k), to);
         }
     };

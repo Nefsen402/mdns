@@ -504,13 +504,14 @@ pub fn canary_instance(k: u64) -> String {
 }
 
 /// Canary `k`'s address, from which it is also sent, as a device announces
-/// itself: one of its own, so that no one sender describes many devices.
+/// itself: one of its own, so that no one sender describes many devices, and on
+/// the third network, where the bogus devices are not.
 pub fn canary_addr(k: u64) -> IpAddr {
     let i = 100 + (k % 150) as u16;
     if canary_v6(k) {
-        IpAddr::V6(Ipv6Addr::new(0xfd00, 1, 0, 0, 0, 0, 0, i))
+        IpAddr::V6(Ipv6Addr::new(0xfd00, 3, 0, 0, 0, 0, 0, i))
     } else {
-        IpAddr::V4(Ipv4Addr::new(10, 0, 1, i as u8))
+        IpAddr::V4(Ipv4Addr::new(10, 0, 3, i as u8))
     }
 }
 

@@ -1,12 +1,17 @@
-//! The network the daemon runs in: two veth pairs, the daemon's ends in a
+//! The network the daemon runs in: three veth pairs, the daemon's ends in a
 //! namespace of its own (a packet from an address of one's own namespace
 //! would be dropped as a martian), the fuzzer's in another.
 //!
 //! ```text
 //! fuzzer's namespace                       daemon's namespace
-//!   fuzz-a 10.0.1.2  ── veth ──  mdns-a 10.0.1.1 ┐
-//!   fuzz-b 10.0.2.2  ── veth ──  mdns-b 10.0.2.1 ┘  mdns (one segment: mdns-a, mdns-b)
+//!   fuzz-a 10.0.1.2  ── veth ──  mdns-a 10.0.1.1 ┐  the bogus devices are sent here
+//!   fuzz-b 10.0.2.2  ── veth ──  mdns-b 10.0.2.1 ┤  mdns (one segment: mdns-a, mdns-b, mdns-c)
+//!   fuzz-c 10.0.3.2  ── veth ──  mdns-c 10.0.3.1 ┘  the canaries are sent here
 //! ```
+//!
+//! What comes out is heard on the second. The canaries are on a network of their
+//! own: what the bogus devices fill is the list of the first, and what the daemon
+//! says of the canaries must go on, as of any network that has no junk on it.
 
 use std::ffi::CString;
 use std::io;
@@ -23,8 +28,10 @@ const PORT: u16 = 5353;
 /// The daemon's interfaces, and the fuzzer's ends of them.
 pub const DAEMON_A: &str = "mdns-a";
 pub const DAEMON_B: &str = "mdns-b";
+pub const DAEMON_C: &str = "mdns-c";
 pub const FUZZ_A: &str = "fuzz-a";
 pub const FUZZ_B: &str = "fuzz-b";
+pub const FUZZ_C: &str = "fuzz-c";
 
 /// Run `ip` with `args`, failing loudly.
 pub fn ip(args: &[&str]) -> io::Result<()> {
@@ -58,7 +65,8 @@ pub fn make_links() -> io::Result<()> {
     }
     ip(&["link", "set", "lo", "up"])?;
     ip(&["link", "add", DAEMON_A, "type", "veth", "peer", "name", FUZZ_A])?;
-    ip(&["link", "add", DAEMON_B, "type", "veth", "peer", "name", FUZZ_B])
+    ip(&["link", "add", DAEMON_B, "type", "veth", "peer", "name", FUZZ_B])?;
+    ip(&["link", "add", DAEMON_C, "type", "veth", "peer", "name", FUZZ_C])
 }
 
 /// Hand the daemon's ends to the namespace of process `pid`, and bring up
@@ -76,10 +84,10 @@ pub fn hand_over(pid: u32) -> io::Result<()> {
         }
         std::thread::sleep(Duration::from_millis(25));
     }
-    for iface in [DAEMON_A, DAEMON_B] {
+    for iface in [DAEMON_A, DAEMON_B, DAEMON_C] {
         ip(&["link", "set", iface, "netns", &pid.to_string()])?;
     }
-    for (iface, addr) in [(FUZZ_A, "10.0.1.2/24"), (FUZZ_B, "10.0.2.2/24")] {
+    for (iface, addr) in [(FUZZ_A, "10.0.1.2/24"), (FUZZ_B, "10.0.2.2/24"), (FUZZ_C, "10.0.3.2/24")] {
         no_dad(iface)?;
         ip(&["addr", "add", addr, "dev", iface])?;
         ip(&["link", "set", iface, "up"])?;
@@ -87,7 +95,7 @@ pub fn hand_over(pid: u32) -> io::Result<()> {
     // The canaries' own addresses, of both families, each sent from by its
     // canary.
     let canaries: String = (100..250)
-        .map(|i| format!("addr add 10.0.1.{i}/24 dev {FUZZ_A}\naddr add fd00:1::{i:x}/64 dev {FUZZ_A} nodad\n"))
+        .map(|i| format!("addr add 10.0.3.{i}/24 dev {FUZZ_C}\naddr add fd00:3::{i:x}/64 dev {FUZZ_C} nodad\n"))
         .collect();
     let mut batch = Command::new("ip").args(["-batch", "-"]).stdin(std::process::Stdio::piped()).spawn()?;
     std::io::Write::write_all(batch.stdin.as_mut().expect("piped"), canaries.as_bytes())?;
@@ -101,7 +109,7 @@ pub fn hand_over(pid: u32) -> io::Result<()> {
 /// In the daemon's namespace: wait for its ends to arrive, and bring them up.
 pub fn take_over() -> io::Result<()> {
     for _ in 0..400 {
-        if ifindex(DAEMON_A).is_some() && ifindex(DAEMON_B).is_some() {
+        if [DAEMON_A, DAEMON_B, DAEMON_C].iter().all(|i| ifindex(i).is_some()) {
             break;
         }
         std::thread::sleep(Duration::from_millis(25));
@@ -110,7 +118,7 @@ pub fn take_over() -> io::Result<()> {
         no_dad(iface)?;
     }
     ip(&["link", "set", "lo", "up"])?;
-    for (iface, addr) in [(DAEMON_A, "10.0.1.1/24"), (DAEMON_B, "10.0.2.1/24")] {
+    for (iface, addr) in [(DAEMON_A, "10.0.1.1/24"), (DAEMON_B, "10.0.2.1/24"), (DAEMON_C, "10.0.3.1/24")] {
         no_dad(iface)?;
         ip(&["addr", "add", addr, "dev", iface])?;
         ip(&["link", "set", iface, "up"])?;

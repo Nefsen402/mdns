@@ -14,9 +14,16 @@ use std::time::Instant;
 use crate::bogus::{canary_host, canary_instance, Category};
 use crate::codec::{Message, RData, Record};
 
-/// More distinct flood devices than this getting through is a failure: one
-/// sender must not be able to fill the other side.
-pub const FLOOD_LIMIT: usize = 64;
+/// What the daemon is told to remember of an interface at most (`MaxDevices=`),
+/// which is also the most that one can show the others, as only what an
+/// interface remembers is reflected. Few enough for a run to reach it in
+/// seconds.
+pub const MAX_DEVICES: usize = 256;
+
+/// More distinct flood devices than this getting through is a failure: what
+/// one network invents must not be shown on another past what the interface
+/// remembers.
+pub const FLOOD_LIMIT: usize = MAX_DEVICES;
 
 pub struct Violation {
     /// What the input was meant to break, if it can be told.
@@ -122,7 +129,7 @@ impl Ledger {
                 // A device is counted by its address record.
                 let device = matches!(rec.data, RData::A(_) | RData::Aaaa(_));
                 if device && self.floods.insert(rec.name.to_ascii_lowercase()) && self.floods.len() == FLOOD_LIMIT + 1 {
-                    self.fail(Some(Category::Flood), None, format!("more than {FLOOD_LIMIT} flood devices from one sender got through"));
+                    self.fail(Some(Category::Flood), None, format!("more than the {FLOOD_LIMIT} devices an interface remembers, of those one network invented, got through"));
                 }
                 continue;
             }
