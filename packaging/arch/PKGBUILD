@@ -1,12 +1,13 @@
-# Maintainer: Alex <alex@mapleprecision.com>
+# Maintainer: Alexander Orzechowski <alex@ozal.ski>
 #
 # Builds from the working tree this file lives in (there is no upstream
 # tarball): run `makepkg -f` from this directory (packaging/arch). The build
 # happens here and not at the project root, because makepkg's default source
 # directory, ./src, would otherwise be the project's own Rust sources.
 pkgname=mdnsd
-pkgver=0.1.0
+pkgver=1.0.0
 pkgrel=1
+url='https://github.com/Nefsen402/mdns'
 pkgdesc='mDNS discovery and per-segment reflection daemon, with the mdnsctl client'
 arch=('x86_64' 'aarch64')
 license=('GPL-3.0-only')

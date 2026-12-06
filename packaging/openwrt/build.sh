@@ -41,7 +41,7 @@ Version: $VERSION-1
 Depends: libc
 Section: net
 Architecture: $arch
-Maintainer: Alex <alex@mapleprecision.com>
+Maintainer: Alexander Orzechowski <alex@ozal.ski>
 License: GPL-3.0-only
 Installed-Size: $(du -sb "$tmp/data" | cut -f1)
 Description: mDNS discovery and per-segment reflection daemon, with the mdnsctl client

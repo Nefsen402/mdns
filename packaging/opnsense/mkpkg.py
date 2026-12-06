@@ -61,7 +61,7 @@ def main():
         "origin": "net/mdnsd",
         "version": a.version,
         "comment": "mDNS discovery and per-segment reflection daemon",
-        "maintainer": "alex@mapleprecision.com",
+        "maintainer": "alex@ozal.ski",
         "www": "https://github.com/Nefsen402/mdns",
         "abi": a.abi,
         "arch": a.abi,

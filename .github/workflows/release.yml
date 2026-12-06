@@ -1,6 +1,6 @@
 name: Release
 
-# A tag that names a version (v0.1.0) builds every package under packaging/
+# A tag that names a version (v1.0.0) builds every package under packaging/
 # and attaches them to a release of that name, made if there is none. By hand,
 # it builds them and keeps them as artifacts, and releases nothing.
 on:

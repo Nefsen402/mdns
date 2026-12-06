@@ -1,7 +1,8 @@
 Source: mdnsd
 Section: net
 Priority: optional
-Maintainer: Alex <alex@mapleprecision.com>
+Maintainer: Alexander Orzechowski <alex@ozal.ski>
+Homepage: https://github.com/Nefsen402/mdns
 Build-Depends: debhelper-compat (= 13), cargo (>= 1.88), rustc (>= 1.88)
 Standards-Version: 4.7.0
 Rules-Requires-Root: no
