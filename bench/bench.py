@@ -83,6 +83,9 @@ UNICAST = os.environ.get("BENCH_UNICAST") == "1"
 LISTEN = os.environ.get("BENCH_LISTEN", "multicast")
 OFFLINK = os.environ.get("BENCH_OFFLINK") == "1"
 NO_REFRESH = os.environ.get("BENCH_NO_REFRESH") == "1"
+# How long the records of a host and its service are good for, in seconds: the most a TTL can be
+# (RFC 2181), as a run announces each device once, and no device is to run out in a long one.
+HOST_TTL = int(os.environ.get("BENCH_HOST_TTL", str(2**31 - 1)))
 
 
 def offlink_addr(i):
@@ -167,9 +170,9 @@ def announcement(i, addr):
     host, inst = f"h{i}.local", f"Dev{i}._http._tcp.local"
     records = [
         rr("_http._tcp.local", 12, 4500, name(inst)),
-        rr(inst, 33, 120, struct.pack(">HHH", 0, 0, 80) + name(host), True),
+        rr(inst, 33, HOST_TTL, struct.pack(">HHH", 0, 0, 80) + name(host), True),
         rr(inst, 16, 4500, b"\x04ty=x", True),
-        rr(host, 1, 120, socket.inet_aton(addr), True),
+        rr(host, 1, HOST_TTL, socket.inet_aton(addr), True),
     ]
     return struct.pack(">HHHHHH", 0, 0x8400, 0, len(records), 0, 0) + b"".join(records)
 
