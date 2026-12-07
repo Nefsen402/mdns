@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 236" width="760" height="236" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 236" role="img" aria-labelledby="title desc">
   <title id="title">The router keeps a model of the devices on each network</title>
   <desc id="desc">The speaker on the media VLAN announces itself to the router, which keeps a model of it (Speakers.local, 10.0.2.73, _airplay on port 7000) and asks it questions as itself. The router announces that model on the LAN and answers the phone's questions from it; the phone never reaches the speaker over mDNS.</desc>
   <style>

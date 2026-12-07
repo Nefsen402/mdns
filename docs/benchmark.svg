@@ -1,29 +1,25 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 692" width="760" height="692" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 692" role="img" aria-labelledby="title desc">
   <title id="title">What the daemon costs as it holds more devices</title>
   <desc id="desc">One daemon grown to 16384 devices in steps of 256, measured at each step. It holds 16.3 MiB at 16384 devices and has spent 406 ms of CPU taking them in. Memory per device falls from 1872 bytes at 256 devices to 955 bytes at 16384. CPU to take in each added device stays between 21 and 30 microseconds. The median time for one more device to be reflected stays between 107 and 192 microseconds.</desc>
   <style>
-    .bg { fill: #fcfcfb; }
     .grid { stroke: #e1e0d9; stroke-width: 1; }
     .axis { stroke: #c3c2b7; stroke-width: 1; }
     .ink { fill: #0b0b0b; font: 600 14px system-ui, -apple-system, "Segoe UI", sans-serif; }
     .sub { fill: #52514e; font: 13px system-ui, -apple-system, "Segoe UI", sans-serif; }
     .tick { fill: #898781; font: 12px system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .dot { stroke: none; }
     .s1 { stroke: #2a78d6; } .f1 { fill: #2a78d6; }
     .s2 { stroke: #eb6834; } .f2 { fill: #eb6834; }
     .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-    .dot { stroke: #fcfcfb; stroke-width: 2; }
     @media (prefers-color-scheme: dark) {
-      .bg { fill: #1a1a19; }
       .grid { stroke: #2c2c2a; }
       .axis { stroke: #383835; }
       .ink { fill: #f0efec; }
       .sub { fill: #c3c2b7; }
       .s1 { stroke: #3987e5; } .f1 { fill: #3987e5; }
       .s2 { stroke: #d95926; } .f2 { fill: #d95926; }
-      .dot { stroke: #1a1a19; }
     }
   </style>
-  <rect class="bg" width="760" height="692"/>
 
   <text class="ink" x="60" y="16">Memory held, MiB</text>
   <line class="grid" x1="60" x2="644" y1="112.0" y2="112.0"/>

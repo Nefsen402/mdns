@@ -349,7 +349,7 @@ device. A simple packet reflector generally will be flat since it doesn't store
 anything. [`bench/bench.py`](bench/bench.py) measures it, with devices that each
 have a hostname, an address and one service, announced to one interface of a segment of
 two. One daemon is grown to 16384 devices, 256 at a time, and measured at each step.
-Note, that at 16k deovices, the daemon's work mostly turns into upkeeping the devices
+Note, that at 16k devices, the daemon's work mostly turns into upkeeping the devices
 to make sure they're still active (asking the device to refresh itself over the
 network). For the purpose of the benchmark, upkeep is disabled.
 
