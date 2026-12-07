@@ -356,7 +356,7 @@ network). For the purpose of the benchmark, upkeep is disabled.
 ![Five charts against the number of devices held, up to 16384. Memory held grows steadily to 25.3 MiB. Memory per device is 1872 bytes at 256 devices, and between 1382 and 1592 bytes from 1024 devices on, 1494 at 16384. The CPU spent taking the devices in grows to 453 ms in all, between 21 and 32 microseconds for each device added. The median time to reflect one more device stays between 116 and 225 microseconds.](docs/benchmark.svg)
 
 Memory and total CPU grow in step with the number of devices, but time per device is
-kept flat. The daemon is designed to not not exhibit quadratic time complexity.
+kept flat. The daemon is designed to not exhibit quadratic time complexity.
 
 These results are based on the release build on one machine, which by default has
 opt-level=z. To repeat them:
