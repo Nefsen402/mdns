@@ -1265,10 +1265,10 @@ impl Interface {
         match self.refresh(now) {
             Ok(0) => {}
             Ok(asked) => debug!("{}: asked {asked} questions for devices to answer again", self.interface),
-            Err(e) => warn!("{}: refresh failed: {e:#}", self.interface),
+            Err(e) => failed!(Error, crate::runtime::failed_down(&e), "{}: refresh failed: {e:#}", self.interface),
         }
         if let Err(e) = self.reannounce(now) {
-            warn!("{}: re-announce failed: {e:#}", self.interface);
+            failed!(Error, crate::runtime::failed_down(&e), "{}: re-announce failed: {e:#}", self.interface);
         }
         self.run_probes(now);
         let mut state = self.state.borrow_mut();
@@ -1529,7 +1529,7 @@ impl Interface {
             return;
         }
         if let Err(e) = self.handle(from, datagram) {
-            warn!("{}: reply failed: {e:#}", self.interface);
+            failed!(Error, crate::runtime::failed_down(&e), "{}: reply failed: {e:#}", self.interface);
         }
     }
 
@@ -1540,9 +1540,9 @@ impl Interface {
         // What is advertised under the name already, which is changed in place.
         let existing = self.own_device(name);
         if addrs.is_empty() {
-            warn!("{}: no address to advertise {name} with", self.interface);
+            error!("{}: no address to advertise {name} with", self.interface);
             if let Some(Err(e)) = existing.map(|existing| self.remove_reflected(&self.own(), &existing)) {
-                warn!("{}: withdrawing {name} failed: {e:#}", self.interface);
+                failed!(Error, crate::runtime::failed_down(&e), "{}: withdrawing {name} failed: {e:#}", self.interface);
             }
             return;
         }
@@ -1580,7 +1580,7 @@ impl Interface {
             Err(e) => {
                 // Nothing is recorded: what it was is put back.
                 *shared.borrow_mut() = was;
-                warn!("{}: not advertising {name}: {e:#}", self.interface);
+                failed!(Error, crate::runtime::failed_down(&e), "{}: not advertising {name}: {e:#}", self.interface);
             }
         }
     }
@@ -1954,7 +1954,7 @@ impl Interface {
         let id = probing.id;
         if state.link.is_empty() {
             drop(state);
-            self.finish(probing, Ok(0));
+            self.finish(probing, Ok(0), false);
         } else {
             state.probing.push(probing);
         }
@@ -1982,6 +1982,7 @@ impl Interface {
         };
         for round in due {
             let ran = (round < PROBE_GAPS.len()).then(|| self.probe_round());
+            let mut down = false;
             let mut state = self.state.borrow_mut();
             // The one that ran: only one runs at a time.
             let Some(p) = state.probing.first_mut() else { continue };
@@ -1992,23 +1993,26 @@ impl Interface {
                     p.round += 1;
                     continue;
                 }
-                Some(Err(e)) => Err(format!("{e:#}")),
+                Some(Err(e)) => {
+                    down = crate::runtime::failed_down(&e);
+                    Err(format!("{e:#}"))
+                }
                 None => Ok(p.sent),
             };
             let p = state.probing.remove(0);
             drop(state);
-            self.finish(p, result);
+            self.finish(p, result, down);
         }
     }
 
     /// Keep how `probing` went for whoever asked for it, and tell the
     /// journal if it is worth a line. Only so many are kept: one never asked
     /// about, its asker gone, does not stay for ever.
-    fn finish(&self, probing: Probing, result: Probed) {
+    fn finish(&self, probing: Probing, result: Probed, down: bool) {
         match (&result, probing.why) {
             (Ok(sent), "startup") => info!("{}: startup probe sent {sent} queries", self.interface),
             (Ok(_), _) => {}
-            (Err(e), why) => warn!("{}: {why} probe failed: {e}", self.interface),
+            (Err(e), why) => failed!(Error, down, "{}: {why} probe failed: {e}", self.interface),
         }
         if probing.asked {
             let mut state = self.state.borrow_mut();

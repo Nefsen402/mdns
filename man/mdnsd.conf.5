@@ -58,8 +58,11 @@ or
 .BR debug ,
 each with what is above it.
 Default
-.BR warn :
-only what has failed or is wrong.
+.BR error :
+only what has gone wrong with the daemon itself.
+.B warn
+says as well what a device or the network is having trouble with: a send that
+no route or peer will take.
 .B info
 says as well what it does: how it was set up, and the devices that come and
 go; and

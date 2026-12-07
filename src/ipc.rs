@@ -241,7 +241,7 @@ impl Server {
                 Err(e) => {
                     // Out of descriptors, say: those who wait are taken next
                     // time round.
-                    warn!("ipc: accept failed: {}", Why(e));
+                    error!("ipc: accept failed: {}", Why(e));
                     return;
                 }
             }
@@ -715,7 +715,7 @@ fn ask_for_types(groups: &[Group], name: &str, kinds: &[String]) {
     for seg in links_of(groups, name) {
         // Failing to send is no matter: it is asked again by the next watch.
         if let Err(e) = seg.query_wanted(&questions) {
-            warn!("{}: asking for {} failed: {e:#}", seg.interface(), kinds.join(", "));
+            failed!(Error, crate::runtime::failed_down(&e), "{}: asking for {} failed: {e:#}", seg.interface(), kinds.join(", "));
         }
     }
 }

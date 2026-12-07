@@ -668,7 +668,7 @@ pub fn drain(sock: impl AsFd, interface: &str, mut heard: impl FnMut(SocketAddr,
             Err(Errno::INTR) => {}
             Err(e) => {
                 // Reported once (an ICMP error, say), it is cleared.
-                warn!("{interface}: recv failed: {}", Why(e));
+                failed!(Error, crate::runtime::is_down(e), "{interface}: recv failed: {}", Why(e));
                 return;
             }
         }
@@ -1001,7 +1001,7 @@ mod portable {
                     Err(Errno::INTR) => {}
                     Err(e) => {
                         // Reported once (an ICMP error, say), it is cleared.
-                        warn!("recv failed: {}", Why(e));
+                        failed!(Error, crate::runtime::is_down(e), "recv failed: {}", Why(e));
                         return;
                     }
                 }

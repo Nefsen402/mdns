@@ -214,7 +214,7 @@ impl Segment {
             members.remove(at).segment
         };
         if let Err(e) = removed.withdraw_all(&self.inner.advertise) {
-            warn!("{interface}: withdrawing what was reflected failed: {e:#}");
+            failed!(Error, crate::runtime::failed_down(&e), "{interface}: withdrawing what was reflected failed: {e:#}");
         }
         let priority = removed.priority();
         let mut book = self.inner.book();
@@ -342,7 +342,7 @@ impl Drop for Segment {
         // Nothing is wanted any more: what it announced is withdrawn.
         for seg in self.interfaces() {
             if let Err(e) = seg.withdraw_all(&self.inner.advertise) {
-                warn!("{}: withdrawing what was reflected failed: {e:#}", seg.interface());
+                failed!(Error, crate::runtime::failed_down(&e), "{}: withdrawing what was reflected failed: {e:#}", seg.interface());
             }
         }
     }
@@ -412,7 +412,7 @@ impl Inner {
                 continue;
             }
             if let Err(e) = seg.query_question(questions) {
-                warn!("{}: asking on behalf of {} failed: {e:#}", seg.interface(), members[src].segment.interface());
+                failed!(Error, crate::runtime::failed_down(&e), "{}: asking on behalf of {} failed: {e:#}", seg.interface(), members[src].segment.interface());
             }
         }
     }
@@ -455,7 +455,7 @@ impl Inner {
         let failed = result.is_err();
         if let Err(e) = result {
             let host = device.borrow().hostname.clone().unwrap_or_default();
-            warn!("{}: reflecting {host} failed: {e:#}", target.interface());
+            failed!(Error, crate::runtime::failed_down(&e), "{}: reflecting {host} failed: {e:#}", target.interface());
             book.failed.push(Failed { target: target.clone(), priority, device: device.clone(), show });
         }
         book.retry = match (book.failed.is_empty(), book.retry) {

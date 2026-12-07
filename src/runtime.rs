@@ -82,6 +82,26 @@ impl fmt::Debug for Why {
 
 impl core::error::Error for Why {}
 
+/// Whether `errno` says only that the network will not carry a datagram to or
+/// from where it is for: no route, no peer of a tunnel to take it, an
+/// interface going away, a tunnel peer with no endpoint to send to, an ICMP error for a host that has gone. That is
+/// outside the daemon's control, and not a fault of its own.
+#[allow(dead_code)]
+pub fn is_down(errno: Errno) -> bool {
+    #[cfg(target_os = "linux")]
+    if errno == Errno::NOKEY {
+        return true;
+    }
+    [Errno::NETDOWN, Errno::NETUNREACH, Errno::HOSTUNREACH, Errno::HOSTDOWN, Errno::NODEV, Errno::ADDRNOTAVAIL, Errno::CONNREFUSED, Errno::DESTADDRREQ]
+        .contains(&errno)
+}
+
+/// Whether anything `e` was caused by is [`is_down`].
+#[allow(dead_code)]
+pub fn failed_down(e: &anyhow::Error) -> bool {
+    e.chain().filter_map(|cause| cause.downcast_ref::<Why>()).any(|why| is_down(why.0))
+}
+
 impl From<Errno> for Why {
     fn from(e: Errno) -> Why {
         Why(e)

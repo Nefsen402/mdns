@@ -1,5 +1,5 @@
-//! What the daemon says about itself, and how much of it: four levels, `error`, `warn` (what has
-//! gone wrong), `info` (as well, what it does: how it
+//! What the daemon says about itself, and how much of it: four levels, `error` (what has gone
+//! wrong with the daemon itself), `warn` (what a device on the network is having trouble with), `info` (as well, what it does: how it
 //! was set up, and the devices that come and go) and `debug`, set once at startup, by the config
 //! (`LogLevel=`) or the command line, each `-v` a level more and each `-q` a level less.
 //!
@@ -112,9 +112,24 @@ pub fn emit(level: Level, message: fmt::Arguments) {
     std::eprint!("{text}");
 }
 
+/// Say `message` at `level`, or, if what failed is only that the network will not carry it
+/// (`down`), at warn: that is outside the daemon's control, not something gone wrong with it.
+pub fn emit_failure(level: Level, down: bool, message: fmt::Arguments) {
+    emit(if down { Level::Warn } else { level }, message);
+}
+
+/// Say what failed at the level that is `$level`, unless the cause (`$down`, a bool) is the network
+/// not carrying it, which is said at warn.
+macro_rules! failed {
+    ($level:ident, $down:expr, $($arg:tt)*) => {
+        $crate::log::emit_failure($crate::log::Level::$level, $down, format_args!($($arg)*))
+    };
+}
+
 macro_rules! error {
     ($($arg:tt)*) => { $crate::log::emit($crate::log::Level::Error, format_args!($($arg)*)) };
 }
+#[allow(unused_macros)]
 macro_rules! warn {
     ($($arg:tt)*) => { $crate::log::emit($crate::log::Level::Warn, format_args!($($arg)*)) };
 }

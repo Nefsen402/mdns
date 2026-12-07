@@ -121,7 +121,7 @@ fn daemon(args: Vec<String>) -> Result<()> {
     let netlink = match Netlink::open() {
         Ok(netlink) => Some(netlink),
         Err(e) if cfg!(target_os = "freebsd") => {
-            warn!("netlink: {e}; interfaces are not followed as they come and go (does the kernel have netlink?)");
+            error!("netlink: {e}; interfaces are not followed as they come and go (does the kernel have netlink?)");
             None
         }
         Err(e) => return Err(e).context("listening for interface changes (netlink)"),
@@ -214,7 +214,7 @@ fn daemon(args: Vec<String>) -> Result<()> {
     let interfaces: Vec<Interface> = ifaces.live.iter().map(|i| i.interface.clone()).collect();
     for interface in &interfaces {
         if let Err(e) = interface.destroy() {
-            warn!("{}: withdrawing what was announced failed: {e:#}", interface.interface());
+            failed!(Error, runtime::failed_down(&e), "{}: withdrawing what was announced failed: {e:#}", interface.interface());
         }
     }
     segment::deliver(&segments.iter().map(|g| &g.segment).collect::<Vec<_>>());
@@ -642,7 +642,7 @@ fn event_loop(
     if let Some(netlink) = netlink.as_mut() {
         // What is there already, and what is known of its neighbours.
         if let Err(e) = netlink.resync() {
-            warn!("netlink: asking for what is there failed: {e}");
+            error!("netlink: asking for what is there failed: {e}");
         }
     }
     loop {

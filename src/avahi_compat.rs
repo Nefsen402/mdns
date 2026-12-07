@@ -159,7 +159,7 @@ impl Server {
                 Err(Errno::AGAIN) => return,
                 Err(Errno::INTR) => {}
                 Err(e) => {
-                    warn!("avahi: accept failed: {}", Why(e));
+                    error!("avahi: accept failed: {}", Why(e));
                     return;
                 }
             }

@@ -57,8 +57,8 @@ pub const DEFAULT_SOCKET: &str = "/run/mdnsd/mdnsd.sock";
 /// Anyone may use it: what it tells is what is multicast on the link, and the
 /// one request that does anything, `probe`, is one a user could send themselves.
 pub const DEFAULT_SOCKET_MODE: u32 = 0o666;
-/// How much the daemon says unless `LogLevel=` says: what has gone wrong, and no more.
-pub const DEFAULT_LOG_LEVEL: Level = Level::Warn;
+/// How much the daemon says unless `LogLevel=` says: what has gone wrong with it, and no more.
+pub const DEFAULT_LOG_LEVEL: Level = Level::Error;
 
 /// Probing more often than this would be a flood, not a probe.
 const MIN_PROBE_INTERVAL: Duration = Duration::from_secs(10);
