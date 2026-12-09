@@ -500,6 +500,7 @@ impl Iface {
         interface.set_probe_interval(settings.probe_interval);
         interface.set_probe_types(&settings.probe_services);
         interface.set_forward(settings.forward);
+        interface.set_question_retransmit(settings.question_retransmit_count, settings.question_retransmit_time);
         interface.set_active(settings.active);
         // Where the same hostname is found on more than one, the lowest
         // interface's device is the one reflected; an interface keeps its index.

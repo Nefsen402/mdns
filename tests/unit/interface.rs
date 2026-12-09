@@ -436,6 +436,119 @@ fn an_interface_asks_the_questions_it_is_told_to_as_it_is_set_to() {
     assert_eq!(asked(&recv(&rx).unwrap()), BTreeSet::from([q("_http._tcp.local", rtype::PTR), q("_ipp._tcp.local", rtype::TXT)]));
 }
 
+/// A question asked for others is asked once more a second later, so that one lost on the way,
+/// as on wifi, is made up for, whatever the interface is set to ask: it is not the client's
+/// asking again that does it, for with `once` that is not asked.
+#[test]
+fn a_question_asked_for_others_is_asked_once_more_a_second_later() {
+    let start = Instant::now();
+    let at = |ms: u64| start + Duration::from_millis(ms);
+    let ipp = [question("_ipp._tcp.local", rtype::PTR)];
+    for forward in [Forward::Once, Forward::Always, Forward::After(Duration::from_secs(3600))] {
+        let (seg, rx) = wired();
+        seg.set_forward(forward);
+        assert_eq!(seg.query_question_at(&ipp, at(0)).unwrap(), 1, "{forward:?}");
+        assert_eq!(asked(&recv(&rx).unwrap()), BTreeSet::from([q("_ipp._tcp.local", rtype::PTR)]));
+        // It is due, and said to be.
+        assert!(seg.pending().iter().any(|p| p.what == "ask again"), "{forward:?}");
+        assert_eq!(seg.state.borrow_mut().next_due(at(0)), Some(at(1000)));
+
+        seg.upkeep(at(999));
+        assert!(recv(&rx).is_none(), "{forward:?}: not yet");
+        seg.upkeep(at(1000));
+        assert_eq!(asked(&recv(&rx).unwrap()), BTreeSet::from([q("_ipp._tcp.local", rtype::PTR)]), "{forward:?}: the same, once more");
+        assert!(recv(&rx).is_none());
+
+        // And only the once more.
+        seg.upkeep(at(5000));
+        assert!(recv(&rx).is_none(), "{forward:?}");
+        assert!(!seg.pending().iter().any(|p| p.what == "ask again"));
+    }
+
+    // What is not asked is not asked once more.
+    let (seg, rx) = wired();
+    seg.set_forward(Forward::Never);
+    assert_eq!(seg.query_question_at(&ipp, at(0)).unwrap(), 0);
+    seg.upkeep(at(5000));
+    assert!(recv(&rx).is_none());
+
+    // Nor is a question that was asked before, with `once`: it is not asked, so it is not asked once more.
+    let (seg, rx) = wired();
+    seg.set_forward(Forward::Once);
+    assert_eq!(seg.query_question_at(&ipp, at(0)).unwrap(), 1);
+    recv(&rx).unwrap();
+    seg.upkeep(at(1000));
+    recv(&rx).unwrap();
+    assert_eq!(seg.query_question_at(&ipp, at(2000)).unwrap(), 0);
+    seg.upkeep(at(4000));
+    assert!(recv(&rx).is_none());
+}
+
+/// How many times a question is asked, and how long after, are set: each wait twice the one
+/// before, and a count of one is no asking again.
+#[test]
+fn a_question_is_asked_as_many_times_as_it_is_set_to_each_wait_twice_the_last() {
+    let start = Instant::now();
+    let at = |secs: u64| start + Duration::from_secs(secs);
+    let ipp = [question("_ipp._tcp.local", rtype::PTR)];
+
+    // Four times, two seconds, then four, then eight, after the first.
+    let (seg, rx) = wired();
+    seg.set_question_retransmit(4, Duration::from_secs(2));
+    assert_eq!(seg.query_question_at(&ipp, at(0)).unwrap(), 1);
+    recv(&rx).unwrap();
+    seg.upkeep(at(1));
+    assert!(recv(&rx).is_none(), "not yet, a second of two");
+    seg.upkeep(at(2));
+    recv(&rx).unwrap();
+    seg.upkeep(at(5));
+    assert!(recv(&rx).is_none(), "three after the second, of four");
+    seg.upkeep(at(6));
+    recv(&rx).unwrap();
+    seg.upkeep(at(13));
+    assert!(recv(&rx).is_none(), "seven after the third, of eight");
+    seg.upkeep(at(14));
+    recv(&rx).unwrap();
+    seg.upkeep(at(1000));
+    assert!(recv(&rx).is_none(), "that was the fourth");
+    assert!(!seg.pending().iter().any(|p| p.what == "ask again"));
+
+    // One: asked, and not again.
+    let (seg, rx) = wired();
+    seg.set_question_retransmit(1, Duration::from_secs(1));
+    assert_eq!(seg.query_question_at(&ipp, at(0)).unwrap(), 1);
+    recv(&rx).unwrap();
+    assert!(!seg.pending().iter().any(|p| p.what == "ask again"));
+    seg.upkeep(at(5));
+    assert!(recv(&rx).is_none());
+}
+
+/// What was heard of since a question was asked is said when it is asked again, so that the
+/// devices that answered need not answer a second time (RFC 6762 section 7.1).
+#[test]
+fn a_question_asked_again_has_the_answers_known_by_then() {
+    let start = Instant::now();
+    let at = |ms: u64| start + Duration::from_millis(ms);
+    let (seg, rx) = wired();
+    seg.set_forward(Forward::Once);
+    let http = [question("_http._tcp.local", rtype::PTR)];
+    assert_eq!(seg.query_question_at(&http, at(0)).unwrap(), 1);
+    let first = recv(&rx).unwrap();
+    assert!(first.answers.is_empty(), "nothing was known: {first:?}");
+
+    // A device answers in the second between.
+    seg.handle(sa("10.0.1.7"), &announcement(120)).unwrap();
+    while recv(&rx).is_some() {}
+
+    seg.upkeep(at(1000));
+    let again = recv(&rx).unwrap();
+    assert_eq!(asked(&again), BTreeSet::from([q("_http._tcp.local", rtype::PTR)]), "the same question");
+    assert!(
+        again.answers.iter().any(|r| r.name.eq_ignore_ascii_case("_http._tcp.local") && r.rtype() == rtype::PTR),
+        "the device that answered is known: {again:?}"
+    );
+}
+
 /// With a time, a question is remembered for that long: asked again once it
 /// is older, and not before.
 #[test]

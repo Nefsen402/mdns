@@ -103,7 +103,7 @@ impl Questions {
 /// keep it within `limit`, so that the devices already heard of need not
 /// answer. Those that do not fit are left out: those devices answer, which is
 /// only more traffic.
-fn with_known(mut queries: Vec<Message>, known: impl Fn(&Question) -> Vec<Record>, limit: usize) -> Vec<Message> {
+pub fn with_known(mut queries: Vec<Message>, known: impl Fn(&Question) -> Vec<Record>, limit: usize) -> Vec<Message> {
     for msg in &mut queries {
         let records: Vec<Record> = msg.questions.iter().flat_map(&known).collect();
         for rec in records {

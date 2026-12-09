@@ -522,6 +522,34 @@ fn comments_blank_lines_crlf_and_continuations_are_fine() {
 
 /// Each interface asks each question of the others of its segments once unless
 /// it says otherwise, and the segment has no say.
+/// RFC 6762 section 5.2 has a querier ask at least twice, a second apart: those are the defaults.
+#[test]
+fn a_question_is_asked_twice_a_second_apart_unless_set_and_the_count_is_at_least_one() {
+    let get = |extra: &str| {
+        let c = Config::parse(&format!("{extra}\n[Segment]\nName=a\nInterfaces=x,y\n")).map(|c| (c.interface("x"), c.interface("y")));
+        c.map(|(x, y)| ((x.question_retransmit_count, x.question_retransmit_time), (y.question_retransmit_count, y.question_retransmit_time)))
+    };
+    let secs = Duration::from_secs;
+    assert_eq!(get("").unwrap(), ((2, secs(1)), (2, secs(1))));
+    assert_eq!(get("[Interface]\nQuestionRetransmitCount=3\nQuestionRetransmitTime=2s").unwrap(), ((3, secs(2)), (3, secs(2))));
+    assert_eq!(get("[Interface]\nQuestionRetransmitCount=1").unwrap(), ((1, secs(1)), (1, secs(1))), "once: not again");
+    // One interface's own is the exception, and an empty assignment is not set.
+    assert_eq!(get("[Interface]\nName=y\nQuestionRetransmitCount=4\nQuestionRetransmitTime=500ms").unwrap(), ((2, secs(1)), (4, Duration::from_millis(500))));
+    assert_eq!(get("[Interface]\nQuestionRetransmitCount=5\nQuestionRetransmitCount=").unwrap(), ((2, secs(1)), (2, secs(1))));
+
+    let err = |extra: &str| error_of(&format!("{extra}\n[Segment]\nName=a\nInterfaces=x"));
+    let zero = err("[Interface]\nQuestionRetransmitCount=0");
+    assert!(zero.contains("line 2") && zero.contains("QuestionRetransmitCount") && zero.contains("at least 1"), "{zero}");
+    for bad in ["-1", "two", "1.5"] {
+        let e = err(&format!("[Interface]\nQuestionRetransmitCount={bad}"));
+        assert!(e.contains("QuestionRetransmitCount") && e.contains("at least 1"), "{bad}: {e}");
+    }
+    for bad in ["0", "0s", "2h", "soon"] {
+        let e = err(&format!("[Interface]\nQuestionRetransmitTime={bad}"));
+        assert!(e.contains("line 2") && e.contains("QuestionRetransmitTime"), "{bad}: {e}");
+    }
+}
+
 #[test]
 fn forwarding_questions_is_set_per_interface_and_once_by_default() {
     let forward = |extra: &str| {
@@ -741,6 +769,8 @@ fn each_interface_is_settled_once_with_its_defaults_filled_in() {
             refresh_after_expiry: Some(DEFAULT_REFRESH_AFTER_EXPIRY),
             probe_interval: None,
             forward: Forward::Once,
+            question_retransmit_count: 2,
+            question_retransmit_time: Duration::from_secs(1),
             probe_services: Vec::new(),
             max_addrs: DEFAULT_MAX_ADDRS,
             max_devices: DEFAULT_MAX_DEVICES,

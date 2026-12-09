@@ -304,8 +304,9 @@ class Topologies(Case):
     def test_a_question_is_put_to_each_other_network_once_in_a_triangle_and_never_back(self):
         la, lb, lc = self.three_links()
         ha, hb, hc = la.hearer(), lb.hearer(), lc.hearer()
+        # Asked the once: asking again is another test's.
         d = self.lab.daemon(conf(
-            "[Interface]\nForwardQuestions=always\n"
+            "[Interface]\nForwardQuestions=always\nQuestionRetransmitCount=1\n"
             "[Segment]\nName=ab\nInterfaces=ra,rb\n"
             "[Segment]\nName=bc\nInterfaces=rb,rc\n"
             "[Segment]\nName=ac\nInterfaces=ra,rc\n"))
@@ -324,6 +325,65 @@ class Topologies(Case):
         d.advance(20)
         after = [asked(la, ha), asked(lb, hb), asked(lc, hc)]
         self.assertEqual([x - y for x, y in zip(after, before)], [0, 1, 1], "once to each of the others, never back\n" + self.logs(d))
+
+    def test_a_question_is_asked_again_as_many_times_as_it_is_set_to_at_doubling_gaps(self):
+        la, lb = self.two_links()
+        hb = lb.hearer()
+        d = self.lab.daemon(conf(
+            "[Interface]\nQuestionRetransmitCount=3\nQuestionRetransmitTime=2s\n"
+            "[Segment]\nName=s\nInterfaces=ra,rb\n"))
+        question = ("_ipp._tcp.local", PTR)
+
+        def asked():
+            return len(hb.matching(lambda h: h.src == lb.router_addr and h.message.asks(*question) and not h.message.response))
+
+        self.assertTrue(hb.wait(asks(*PROBE)), self.logs(d))
+        d.settle()
+        before = asked()
+        la.device("10.9.1.50").multicast(query(question))
+        self.assertTrue(hb.wait(asks(*question, src=lb.router_addr), 5), self.logs(d))
+        d.settle()
+        self.assertEqual(asked() - before, 1, "the first time")
+        # Again two seconds after, and then four: not before.
+        d.advance(1)
+        self.assertEqual(asked() - before, 1, "a second of two\n" + self.logs(d))
+        d.advance(1)
+        self.assertTrue(until(lambda: asked() - before == 2, 5), "two seconds after\n" + self.logs(d))
+        d.advance(3)
+        self.assertEqual(asked() - before, 2, "three seconds of four")
+        d.advance(1)
+        self.assertTrue(until(lambda: asked() - before == 3, 5), "four seconds after that\n" + self.logs(d))
+        # Three times it is set to, and no more.
+        d.advance(1000)
+        self.assertEqual(asked() - before, 3, "no more than it is set to\n" + self.logs(d))
+
+    def count_askings(self, interface_conf):
+        """How many times a question put to one network is put to the other, however long after."""
+        la, lb = self.two_links()
+        hb = lb.hearer()
+        d = self.lab.daemon(conf(f"{interface_conf}[Segment]\nName=s\nInterfaces=ra,rb\n"))
+        question = ("_ipp._tcp.local", PTR)
+
+        def asked():
+            return len(hb.matching(lambda h: h.src == lb.router_addr and h.message.asks(*question) and not h.message.response))
+
+        self.assertTrue(hb.wait(asks(*PROBE)), self.logs(d))
+        d.settle()
+        before = asked()
+        la.device("10.9.1.50").multicast(query(question))
+        self.assertTrue(hb.wait(asks(*question, src=lb.router_addr), 5), self.logs(d))
+        d.advance(1)
+        d.advance(1000)
+        d.settle()
+        return asked() - before, d
+
+    def test_a_question_is_asked_again_a_second_after_by_default(self):
+        times, d = self.count_askings("")
+        self.assertEqual(times, 2, "the first time, and once more\n" + self.logs(d))
+
+    def test_a_question_is_asked_the_once_if_told_to(self):
+        times, d = self.count_askings("[Interface]\nQuestionRetransmitCount=1\n")
+        self.assertEqual(times, 1, self.logs(d))
 
     def test_an_extra_segment_lets_one_end_of_a_chain_see_the_other(self):
         la, lb, lc = self.three_links()

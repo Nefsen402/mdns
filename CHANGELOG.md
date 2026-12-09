@@ -19,6 +19,25 @@
   `recv` or `accept` that fails for any other reason, a name not advertised,
   netlink failing.
 
+#### Fixed
+
+- A question the daemon asks for others, or in a probe, is asked again a second
+  later, as RFC 6762 section 5.2 has a querier do (at least twice, a second
+  apart), so that one lost on the way (as on wifi) is made up for. With
+  `ForwardQuestions=once` a client's asking again was not asked on the link, so
+  a lost question or answer was not tried again until something else made the
+  daemon ask. The question carries the answers known by then, so that the
+  devices that answered in between need not answer again. Asking devices to
+  answer again before they expire already retried, and is as it was.
+
+#### Feature
+
+- `QuestionRetransmitCount=` and `QuestionRetransmitTime=` in `[Interface]` set
+  how many times a question is asked, the first time included, and how long
+  after it is asked again, each wait twice the one before. The defaults, 2 and
+  1s, are what RFC 6762 section 5.2 has: at least two queries, a second apart.
+  A count of 0 is an error, as the question would never be asked.
+
 #### Performance
 
 - Encoding a message takes about half the instructions, as a name is no longer

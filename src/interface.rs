@@ -25,7 +25,10 @@ use crate::time::Instant;
 
 use anyhow::{anyhow, bail, Result};
 
-use crate::config::{Advertise, AdvertiseConfig, Forward, DEFAULT_REFRESH_BEFORE};
+use crate::config::{
+    Advertise, AdvertiseConfig, Forward, DEFAULT_QUESTION_RETRANSMIT_COUNT, DEFAULT_QUESTION_RETRANSMIT_TIME, DEFAULT_REFRESH_BEFORE,
+    MAX_QUESTION_RETRANSMIT_TIME,
+};
 use crate::device::{Advertised, Device, ServiceParts, Shared, HOST_TTL, OTHER_TTL};
 use crate::message::{self, responses, service_ttls, Request, DEFAULT_MAX_PACKET, MIN_REFLECT_TTL};
 use crate::addr::{family_of, is_link_local, Family, Prefix};
@@ -58,6 +61,9 @@ const PROBE_GAPS: [Duration; 3] = if cfg!(test) {
 } else {
     [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(1)]
 };
+
+/// How many questions waiting to be asked once more are kept.
+const MAX_ASK_AGAIN: usize = 1024;
 
 /// How many probes' results are kept until whoever asked for them takes them.
 const MAX_PROBED: usize = 64;
@@ -672,6 +678,23 @@ struct State {
     watched: Vec<String>,
     /// The questions it has put on its link, for [`Forward::Once`].
     asked: Remembered,
+    /// The questions put on its link that are to be put there again, and when
+    /// ([`State::ask`]).
+    ask_again: Vec<AskAgain>,
+    /// How many times a question is put on the link, the first included, and how long after the
+    /// first the next is, and then twice as long each time: RFC 6762 section 5.2 has a querier
+    /// ask at least twice, a second apart. Set from the config, which has the defaults.
+    ask_count: u32,
+    ask_gap: Duration,
+}
+
+/// Queries that were sent, and are to be sent again at `at`, `left` times more, the next wait
+/// being `gap`.
+struct AskAgain {
+    at: Instant,
+    queries: Vec<Message>,
+    left: u32,
+    gap: Duration,
 }
 
 /// Questions, by lowercase name and type, in the order they were put on the
@@ -760,6 +783,45 @@ impl Remembered {
 }
 
 impl State {
+    /// Put `queries` on the link, to everyone, and again as many times more as it is set to
+    /// ([`State::ask_count`]), each wait twice the one before. What the interface asks for others,
+    /// and what it probes, goes by here, and so is asked more than once, as a querier asks that
+    /// has not heard: one that was lost is then made up for, without waiting for another reason to
+    /// ask. (Asking devices to answer again does not: it tries again of itself, at a quarter of
+    /// its margin.) Returns how many questions were asked, the first time.
+    fn ask(&mut self, queries: &[Message], now: Instant) -> Result<usize> {
+        let asked = ask(&self.link, queries)?;
+        if !queries.is_empty() && self.ask_count > 1 && self.ask_again.len() < MAX_ASK_AGAIN {
+            self.ask_again.push(AskAgain { at: now + self.ask_gap, queries: queries.to_vec(), left: self.ask_count - 1, gap: self.ask_gap });
+        }
+        Ok(asked)
+    }
+
+    /// Put the queries whose time to be asked again has come on the link, and set the next time
+    /// for those that are to be asked more. Each carries the answers known as of now, not as
+    /// they were when it was first asked: the devices that answered since need not again (RFC
+    /// 6762 section 7.1).
+    fn ask_again(&mut self, now: Instant) -> Result<()> {
+        let (due, mut keep): (Vec<AskAgain>, Vec<AskAgain>) = core::mem::take(&mut self.ask_again).into_iter().partition(|a| a.at <= now);
+        let mut first_err = None;
+        for mut again in due {
+            for msg in &mut again.queries {
+                msg.answers.clear();
+            }
+            let known = |q: &Question| self.tracker.discovered.with_name(&q.name).flat_map(|e| e.known_answers(q, now)).collect();
+            again.queries = message::with_known(again.queries, known, self.max_packet);
+            if let Err(e) = ask(&self.link, &again.queries) {
+                first_err.get_or_insert(e);
+            }
+            if again.left > 1 {
+                let gap = (again.gap * 2).min(MAX_QUESTION_RETRANSMIT_TIME);
+                keep.push(AskAgain { at: now + gap, queries: again.queries, left: again.left - 1, gap });
+            }
+        }
+        self.ask_again = keep;
+        first_err.map_or(Ok(()), Err)
+    }
+
     /// Whether this interface asks `question` on its link, as it is told to
     /// ([`Forward`]): every one, none, or one it has not asked before, and not
     /// one it asked longer ago than it remembers, if it is told a time.
@@ -850,6 +912,9 @@ impl State {
         for p in &self.probing {
             see(p.next);
         }
+        for again in &self.ask_again {
+            see(again.at);
+        }
         if let Some(at) = self.next_routine {
             see(at);
         }
@@ -904,6 +969,10 @@ impl State {
         }
         for p in &self.probing {
             f("probe", &"every type", p.next);
+        }
+        for again in &self.ask_again {
+            let names: Vec<&str> = again.queries.iter().flat_map(|q| q.questions.iter().map(|q| q.name.as_str())).collect();
+            f("ask again", &names.join(", "), again.at);
         }
         if let Some(at) = self.next_routine {
             f("probe", &"every type, as configured", at);
@@ -1169,6 +1238,8 @@ impl Interface {
                 // Those made first win, unless told otherwise.
                 priority: NEXT_PRIORITY.fetch_add(1, Ordering::Relaxed),
                 active: true,
+                ask_count: DEFAULT_QUESTION_RETRANSMIT_COUNT,
+                ask_gap: DEFAULT_QUESTION_RETRANSMIT_TIME,
                 ..State::default()
             })),
         }
@@ -1271,6 +1342,10 @@ impl Interface {
             failed!(Error, crate::runtime::failed_down(&e), "{}: re-announce failed: {e:#}", self.interface);
         }
         self.run_probes(now);
+        let again = self.state.borrow_mut().ask_again(now);
+        if let Err(e) = again {
+            failed!(Error, crate::runtime::failed_down(&e), "{}: asking again failed: {e:#}", self.interface);
+        }
         let mut state = self.state.borrow_mut();
         state.upkeep.running = false;
         state.upkeep.runs += 1;
@@ -1782,7 +1857,7 @@ impl Interface {
         }
         let known = |q: &Question| state.tracker.discovered.with_name(&q.name).flat_map(|e| e.known_answers(q, now)).collect();
         let queries = message::forward_queries(fresh, known, state.max_packet);
-        let asked = ask(&state.link, &queries)?;
+        let asked = state.ask(&queries, now)?;
         state.note_asked(&queries, now);
         Ok(asked)
     }
@@ -1894,6 +1969,15 @@ impl Interface {
         self.state.borrow_mut().forward = forward;
     }
 
+    /// How many times a question it asks for others, or in a probe, is put on its link, the
+    /// first included, and how long after it was asked it is asked again, and then twice as long
+    /// each time. The defaults are those of RFC 6762 section 5.2: twice, a second apart.
+    pub fn set_question_retransmit(&self, count: u32, time: Duration) {
+        let mut state = self.state.borrow_mut();
+        state.ask_count = count.max(1);
+        state.ask_gap = time;
+    }
+
     /// Whether it asks of its own accord, which is so unless it is told it is
     /// not: if not, no neighbour is nudged for its address. (That it is not
     /// probed, nor are devices asked to answer again, is for whoever sets those
@@ -1981,7 +2065,7 @@ impl Interface {
             state.probing.iter().filter(|p| p.next <= now).map(|p| p.round).collect()
         };
         for round in due {
-            let ran = (round < PROBE_GAPS.len()).then(|| self.probe_round());
+            let ran = (round < PROBE_GAPS.len()).then(|| self.probe_round_at(now));
             let mut down = false;
             let mut state = self.state.borrow_mut();
             // The one that ran: only one runs at a time.
@@ -2025,7 +2109,13 @@ impl Interface {
 
     /// One round of queries, built from what is known right now. A no-op
     /// when the interface has no sender attached.
+    #[cfg(test)]
     fn probe_round(&self) -> Result<usize> {
+        self.probe_round_at(Instant::now())
+    }
+
+    /// [`Interface::probe_round`] as of `now`.
+    fn probe_round_at(&self, now: Instant) -> Result<usize> {
         let mut guard = self.state.borrow_mut();
         let state = &mut *guard;
         if state.link.is_empty() {
@@ -2035,8 +2125,8 @@ impl Interface {
         let devices: Vec<Device> = state.tracker.discovered.iter().map(|e| e.device.snapshot()).collect();
         let types = state.tracker.types.iter().chain(&state.probe_types).cloned().collect();
         let queries = message::probe_queries(&devices, &types, state.max_packet);
-        let asked = ask(&state.link, &queries)?;
-        state.note_asked(&queries, Instant::now());
+        let asked = state.ask(&queries, now)?;
+        state.note_asked(&queries, now);
         Ok(asked)
     }
 

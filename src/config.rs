@@ -63,6 +63,18 @@ pub const DEFAULT_LOG_LEVEL: Level = Level::Notice;
 /// Probing more often than this would be a flood, not a probe.
 const MIN_PROBE_INTERVAL: Duration = Duration::from_secs(10);
 
+/// How many times a question that is asked for others is put on a link, the first included
+/// (`QuestionRetransmitCount=`): RFC 6762 section 5.2 has a querier ask at least twice.
+pub const DEFAULT_QUESTION_RETRANSMIT_COUNT: u32 = 2;
+
+/// How long after it was asked a question is asked again (`QuestionRetransmitTime=`), and then
+/// twice as long each time: the RFC has the first two queries at least a second apart, and each
+/// interval at least twice the one before.
+pub const DEFAULT_QUESTION_RETRANSMIT_TIME: Duration = Duration::from_secs(1);
+
+/// The longest wait between two askings of a question: the most the RFC has between queries.
+pub const MAX_QUESTION_RETRANSMIT_TIME: Duration = Duration::from_secs(3600);
+
 /// How long before a device would expire it is asked to answer again.
 pub const DEFAULT_REFRESH_BEFORE: Duration = Duration::from_secs(30);
 
@@ -318,6 +330,8 @@ struct InterfaceConfig {
     /// `Some(None)` is off.
     probe_interval: Option<Option<Duration>>,
     forward: Option<Forward>,
+    question_retransmit_count: Option<u32>,
+    question_retransmit_time: Option<Duration>,
     /// Empty is not set here, and left to the nameless section.
     probe_services: Vec<String>,
     max_addrs: Option<usize>,
@@ -353,6 +367,12 @@ pub struct Interface {
     /// Which of the questions asked on the other interfaces of its segments
     /// it asks on its link: [`Forward::Once`] unless set.
     pub forward: Forward,
+    /// How many times a question it asks for others, or in a probe, is put on its link, the
+    /// first included: [`DEFAULT_QUESTION_RETRANSMIT_COUNT`] unless set, and at least 1.
+    pub question_retransmit_count: u32,
+    /// How long after it was asked such a question is asked again, and then twice as long each
+    /// time: [`DEFAULT_QUESTION_RETRANSMIT_TIME`] unless set.
+    pub question_retransmit_time: Duration,
     /// The service types every probe of it browses for, as well as those its
     /// devices have announced, lowercase and under `.local`: devices that only
     /// answer when asked for their type are found this way.
@@ -471,6 +491,8 @@ impl Config {
             refresh_after_expiry: setting_of(&self.settings, name, Some(DEFAULT_REFRESH_AFTER_EXPIRY), |i| i.refresh_after_expiry),
             probe_interval: setting_of(&self.settings, name, None, |i| i.probe_interval).filter(|_| active),
             forward: setting_of(&self.settings, name, Forward::default(), |i| i.forward),
+            question_retransmit_count: setting_of(&self.settings, name, DEFAULT_QUESTION_RETRANSMIT_COUNT, |i| i.question_retransmit_count),
+            question_retransmit_time: setting_of(&self.settings, name, DEFAULT_QUESTION_RETRANSMIT_TIME, |i| i.question_retransmit_time),
             probe_services: setting_of(&self.settings, name, Vec::new(), |i| Some(i.probe_services.clone()).filter(|kinds| !kinds.is_empty())),
             max_addrs: setting_of(&self.settings, name, DEFAULT_MAX_ADDRS, |i| i.max_addrs),
             max_devices: setting_of(&self.settings, name, DEFAULT_MAX_DEVICES, |i| i.max_devices),
@@ -595,6 +617,12 @@ impl Config {
                     }
                     ("interface", "forwardquestions") => {
                         settings.last_mut().unwrap().forward = Some(parse_forward(&value, lineno)?);
+                    }
+                    ("interface", "questionretransmitcount") => {
+                        settings.last_mut().unwrap().question_retransmit_count = parse_retransmit_count(&value, lineno)?;
+                    }
+                    ("interface", "questionretransmittime") => {
+                        settings.last_mut().unwrap().question_retransmit_time = parse_retransmit_time(&value, lineno)?;
                     }
                     ("interface", "refreshbefore") => {
                         let before = parse_span(&value, lineno, "RefreshBefore", MIN_REFRESH_BEFORE)?;
@@ -1062,6 +1090,32 @@ fn parse_service_kinds(value: &str, lineno: usize) -> Result<(BTreeSet<String>, 
         if excluded { not.insert(name) } else { only.insert(name) };
     }
     Ok((only, not))
+}
+
+/// How many times a question is asked, the first included: a number of at least one. Empty is
+/// not set, as everywhere.
+fn parse_retransmit_count(value: &str, lineno: usize) -> Result<Option<u32>> {
+    if value.is_empty() {
+        return Ok(None);
+    }
+    match value.parse::<u32>() {
+        Ok(0) => bail!("line {lineno}: QuestionRetransmitCount= must be at least 1, the times a question is asked, the first included: with none it would never be asked"),
+        Ok(count) => Ok(Some(count)),
+        Err(_) => bail!("line {lineno}: QuestionRetransmitCount= must be a number of at least 1, not {value:?}"),
+    }
+}
+
+/// How long after a question was asked it is asked again: more than nothing, and at most the
+/// longest the RFC has between queries. Empty is not set, as everywhere.
+fn parse_retransmit_time(value: &str, lineno: usize) -> Result<Option<Duration>> {
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let span = timespan(value, lineno, "QuestionRetransmitTime")?;
+    if span.is_zero() || span > MAX_QUESTION_RETRANSMIT_TIME {
+        bail!("line {lineno}: QuestionRetransmitTime= must be more than 0 and at most {} minutes, not {value:?}", MAX_QUESTION_RETRANSMIT_TIME.as_secs() / 60);
+    }
+    Ok(Some(span))
 }
 
 fn parse_forward(value: &str, lineno: usize) -> Result<Forward> {

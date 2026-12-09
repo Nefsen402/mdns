@@ -804,6 +804,13 @@ or
 each the first time and again once it was asked that long ago, and
 .B never
 none.
+Whichever of these, a question that is asked is asked again, as a querier does
+that has heard nothing, so that one that was lost on the way, on wifi say, is
+made up for: it does not wait for a client to ask again, which with
+.B once
+would ask nothing
+.RB ( QuestionRetransmitCount= ,
+.BR QuestionRetransmitTime= ).
 A device that only answers when asked is found by being asked; with
 .B always
 that is whenever a client looks for its type.
@@ -834,6 +841,36 @@ that old.
 Questions about a name a device on the asking interface owns, and those of a
 device probing for its names, are never asked elsewhere; nor are those of an
 untrusted interface.
+.TP
+.B QuestionRetransmitCount=
+Optional.
+How many times a question that this interface asks on its link for the others
+of its segments, or in a probe, is asked, the first time included, so that one
+that is lost on the way is made up for.
+Default
+.BR 2 ,
+as RFC 6762 section 5.2 has a querier ask at least twice.
+.B 1
+is to ask once and not again; a count of
+.B 0
+is an error, as the question would never be asked.
+Asking devices to answer again before they expire
+.RB ( RefreshBefore= )
+tries again of itself, and is not asked this many times.
+.TP
+.B QuestionRetransmitTime=
+Optional.
+How long after a question is asked it is asked again, as a time span, such as
+.B 2s
+or
+.BR 500ms ,
+and then twice as long again for each time more, as the RFC has the intervals
+between queries grow by at least a factor of two, up to an hour.
+Default
+.BR 1s ,
+which the RFC has as the least between a querier's first two queries; a shorter
+time is allowed, and asks sooner than it does.
+At most an hour, and more than nothing.
 .TP
 .B ProbeServices=
 Optional.
