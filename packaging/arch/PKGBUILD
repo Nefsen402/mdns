@@ -5,7 +5,7 @@
 # happens here and not at the project root, because makepkg's default source
 # directory, ./src, would otherwise be the project's own Rust sources.
 pkgname=mdnsd
-pkgver=1.0.1
+pkgver=1.1.0
 pkgrel=1
 url='https://github.com/Nefsen402/mdns'
 pkgdesc='mDNS discovery and per-segment reflection daemon, with the mdnsctl client'

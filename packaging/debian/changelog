@@ -1,3 +1,30 @@
+mdnsd (1.1.0-1) unstable; urgency=medium
+
+  * Log levels: error, notice, warn, info and debug, set with LogLevel=
+    in a new [Daemon] section, or for one run with -v (a level more) and
+    -q (a level less).
+  * What the network will not carry (no route, a tunnel peer with no
+    address to send to, an interface going away: ENETDOWN, ENETUNREACH,
+    EHOSTUNREACH, ENOKEY, EDESTADDRREQ and the like) is said at warn, as
+    it is outside the daemon's control.
+  * A question the daemon asks for others, or in a probe, is asked again
+    a second later, as RFC 6762 section 5.2 has a querier do (at least
+    twice, a second apart), so that one lost on the way (as on wifi) is
+    made up for.
+  * QuestionRetransmitCount= and QuestionRetransmitTime= in [Interface]
+    set how many times a question is asked, the first time included, and
+    how long after it is asked again, each wait twice the one before.
+  * Encoding a message takes about half the instructions, as a name is no
+    longer built in a buffer made afresh for each.
+  * A service's fields are found without reading the others before them,
+    which was an eighth of the work with 900 devices.
+  * Fewer allocations for each event and device.
+  * Tightly pack some device level structures to reduce per-device memory
+    usage.
+  * Elimitate small quadtratic growth noticeable at device count > ~8000.
+
+ -- Alexander Orzechowski <alex@ozal.ski>  Wed, 09 Dec 2026 01:30:52 -0500
+
 mdnsd (1.0.1-1) unstable; urgency=medium
 
   * An address that ran out is asked for still (RefreshAfterExpiry=), each

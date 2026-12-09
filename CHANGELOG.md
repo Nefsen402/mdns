@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.1.0
+
 #### Changed
 
 - Log levels: `error`, `notice`, `warn`, `info` and `debug`, set with `LogLevel=`
