@@ -366,6 +366,10 @@ cargo build --release
 python3 bench/bench.py --singleton --no-refresh target/release/mdnsd $(seq 256 256 16384)
 ```
 
+That run draws `docs/benchmark.svg` again when it finishes (`--no-chart` leaves it
+alone), with [`bench/plot.py`](bench/plot.py). The numbers in the image's alt text
+above are written by hand.
+
 ## Building and running
 
 ```sh

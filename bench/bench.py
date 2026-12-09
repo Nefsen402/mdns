@@ -3,7 +3,7 @@
 devices in, and how long one more device takes to be reflected, with n already
 there.
 
-    bench.py [--singleton] [--no-refresh] [--own-address] [--unicast] [--offlink] [--listen MODE] DAEMON N [N ...]
+    bench.py [--singleton] [--no-chart] [--no-refresh] [--own-address] [--unicast] [--offlink] [--listen MODE] DAEMON N [N ...]
 
 For each N, a fresh daemon is given N devices, announced at 500 packets a
 second on one interface of a segment of two, and the other is listened to.
@@ -28,6 +28,9 @@ a new one each time, which its tables have grown to a different place in. Each l
 above, but for the devices added since the line before: the CPU and what each costs
 (`per_device_b` is of all that is there, those it was asked after included), and
 `ready_s` is that of the first.
+
+At the end of a --singleton run, docs/benchmark.svg is drawn again from what it measured
+(plot.py does it, from the same lines): --no-chart leaves it as it is.
 
 The devices announce once and never answer a question, so a daemon that asks them to
 answer again, as it does, goes on asking, and more and more of them the longer it runs.
@@ -346,7 +349,9 @@ def run_once(daemon, ns, probes, rundir):
 
 
 def measure(proc, listener, socks, ns, probes):
-    """Print a line of results for each of `ns`, the devices announced up to it being those there."""
+    """Print a line of results for each of `ns`, the devices announced up to it being those there,
+    and return them."""
+    rows = []
     # Ready when a device is reflected.
     ready, started = False, time.perf_counter()
     for k in range(READY_TRIES):
@@ -357,7 +362,7 @@ def measure(proc, listener, socks, ns, probes):
     ready_s = time.perf_counter() - started
     if not ready:
         print(json.dumps({"n": ns[0], "error": "the daemon reflected nothing in 60s"}), flush=True)
-        return
+        return rows
     say(f"ready after {ready_s:.1f}s")
     time.sleep(1.0)
     listener.seen.clear()
@@ -403,7 +408,7 @@ def measure(proc, listener, socks, ns, probes):
             time.sleep(0.15)
         have = n
 
-        print(json.dumps({
+        rows.append({
             "n": n,
             "ready_s": round(ready_s, 1) if step == 0 else None,
             "reflected": reflected,
@@ -416,12 +421,14 @@ def measure(proc, listener, socks, ns, probes):
             "latency_median_us": statistics.median(lat) if lat else None,
             "latency_p90_us": sorted(lat)[int(len(lat) * 0.9) - 1] if len(lat) >= 5 else None,
             "latency_samples": len(lat),
-        }), flush=True)
+        })
+        print(json.dumps(rows[-1]), flush=True)
     say("stopping")
+    return rows
 
 
 def main():
-    args = [a for a in sys.argv[1:] if a not in ("--singleton", "--no-refresh", "--own-address", "--unicast", "--offlink")]
+    args = [a for a in sys.argv[1:] if a not in ("--singleton", "--no-chart", "--no-refresh", "--own-address", "--unicast", "--offlink")]
     if "--listen" in args:
         at = args.index("--listen")
         del args[at:at + 2]
@@ -430,7 +437,12 @@ def main():
     if "--singleton" in sys.argv:
         if ns != sorted(set(ns)):
             sys.exit("--singleton needs Ns that grow")
-        run_once(daemon, ns, 20, rundir)
+        rows = run_once(daemon, ns, 20, rundir)
+        if "--no-chart" not in sys.argv and len(rows) >= 2:
+            import plot
+            out = os.path.join(os.path.dirname(ME), "..", "docs", "benchmark.svg")
+            plot.write(rows, out)
+            say(f"drew {os.path.normpath(out)}")
         return
     for n in ns:
         run_once(daemon, [n], 20, rundir)
