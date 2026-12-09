@@ -2,7 +2,7 @@
 """Count the mDNS traffic on four networks that a router joins, with mdnsd and
 with Avahi's reflector, as seen from the networks.
 
-    traffic.py [--duration SECONDS] [--no-avahi] DAEMON
+    traffic.py [--duration SECONDS] [--no-avahi] [--repeater BINARY] DAEMON
 
 The four networks are:
 
@@ -27,6 +27,10 @@ shows more to every network than mdnsd does, and that is part of the cost of
 a packet reflector. For a comparison of like with like, mdnsd is also run
 reflecting everything between all four (`mdnsd-all`, one segment of the four,
 with no one untrusted).
+
+With `--repeater BINARY`, [mdns-repeater](https://github.com/geekman/mdns-repeater) is run
+as well, repeating between all four: it is a plain forwarder, which reads no packet and
+sends each as it came to every network that is not the one it came from.
 
 Every network is counted from outside, on its link: each datagram sent to the
 mDNS group, or to a device, by the router and by what is on the network. A
@@ -126,6 +130,8 @@ def router(go, mode, conf, daemon):
     # Nothing is started until the other end is listening.
     while not os.path.exists(go):
         time.sleep(0.01)
+    if mode == "repeater":
+        os.execv(daemon, [daemon, "-f", "-p", conf + ".pid", *(f"net{n}" for n in NETS)])
     if mode == "avahi":
         os.execvp("avahi-daemon", ["avahi-daemon", "-f", conf, "--no-drop-root", "--no-chroot", "--no-rlimits"])
     os.execv(daemon, [daemon, conf])
@@ -375,6 +381,8 @@ def conf_of(mode, rundir):
                 "[Segment]\nName=all\nInterfaces=net1,net2,net3,net4\nUntrusted=net1,net2,net3\n"
                 "[Segment]\nName=pair\nInterfaces=net2,net3\n"
             )
+        elif mode == "repeater":
+            pass
         else:
             f.write(
                 "[server]\nuse-ipv4=yes\nuse-ipv6=no\nenable-dbus=no\nallow-interfaces=net1,net2,net3,net4\n"
@@ -454,7 +462,7 @@ def run_once(mode, daemon, duration, rundir):
 
 def table(results):
     out = []
-    names = {"mdnsd": "mdnsd", "mdnsd-all": "mdnsd, all", "avahi": "Avahi reflector"}
+    names = {"mdnsd": "mdnsd", "mdnsd-all": "mdnsd, all", "avahi": "Avahi reflector", "repeater": "mdns-repeater"}
     for what, key in (("sent by the router", "router"), ("on the link in all", None)):
         out.append(f"\nPackets a minute, {what}:\n")
         out.append("| Network | " + " | ".join(names[r["mode"]] for r in results) + " |")
@@ -485,14 +493,22 @@ def main():
         at = args.index("--only")
         only = args[at + 1]
         del args[at:at + 2]
+    repeater = None
+    if "--repeater" in args:
+        at = args.index("--repeater")
+        repeater = os.path.abspath(args[at + 1])
+        del args[at:at + 2]
     if "--no-avahi" in args:
         args.remove("--no-avahi")
         avahi = False
     daemon = os.path.abspath(args[0])
     rundir = tempfile.mkdtemp(prefix="mdnsd-traffic-", dir=os.environ.get("TMPDIR", "/tmp"))
     results = []
-    for mode in (only,) if only else ("mdnsd", "mdnsd-all", "avahi") if avahi else ("mdnsd", "mdnsd-all"):
-        results.append(run_once(mode, daemon, duration, rundir))
+    modes = (only,) if only else ("mdnsd", "mdnsd-all", "avahi") if avahi else ("mdnsd", "mdnsd-all")
+    if repeater and not only:
+        modes += ("repeater",)
+    for mode in modes:
+        results.append(run_once(mode, repeater if mode == "repeater" else daemon, duration, rundir))
         print(json.dumps(results[-1]), flush=True)
     print(table(results))
 

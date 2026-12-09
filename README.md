@@ -319,28 +319,41 @@ Interfaces=net2,net3
 
 Avahi can only reflect everything between all four networks, so `mdnsd, all` is
 included for a comparison like with like: the same daemon with one segment of the
-four interfaces and nothing untrusted. What each network is sent by the router,
-per minute:
+four interfaces and nothing untrusted. [`mdns-repeater`](https://github.com/geekman/mdns-repeater)
+is a plain forwarder. It shows that Avahi does some some packet filtering.
+What each network is sent by the router, per minute, with the percentage of what
+Avahi sends it in parentheses:
 
 | Packets | net1 | net2 | net3 | net4 | all |
 |---|--:|--:|--:|--:|--:|
-| mdnsd | 2 | 32 | 81 | 131 | **246** |
-| mdnsd, all | 42 | 33 | 82 | 132 | **288** |
+| mdnsd | 3 (<1%) | 34 (5%) | 83 (12%) | 133 (10%) | **253** (6%) |
+| mdnsd, all | 43 (3%) | 35 (5%) | 84 (12%) | 134 (10%) | **295** (7%) |
 | Avahi | 1253 | 743 | 720 | 1362 | **4077** |
+| mdns-repeater | 1284 (102%) | 1274 (171%) | 1246 (173%) | 1856 (136%) | **5660** (139%) |
 
 | KiB | net1 | net2 | net3 | net4 | all |
 |---|--:|--:|--:|--:|--:|
-| mdnsd | 0.1 | 4 | 51 | 108 | **163** |
-| mdnsd, all | 6 | 4 | 53 | 108 | **171** |
+| mdnsd | 0.2 (<1%) | 4 (5%) | 51 (64%) | 108 (73%) | **164** (37%) |
+| mdnsd, all | 6 (5%) | 4 (5%) | 53 (66%) | 108 (73%) | **172** (39%) |
 | Avahi | 129 | 87 | 80 | 147 | **444** |
+| mdns-repeater | 222 (172%) | 214 (246%) | 214 (268%) | 323 (220%) | **973** (219%) |
 
-The number of devices each network hears of, from the other networks:
+This daemon crafts bigger packets because it will respond to a query using a single
+packet containing all devices. Typically, each device will answer on its own.
+| Bytes a packet | net1 | net2 | net3 | net4 | all |
+|---|--:|--:|--:|--:|--:|
+| mdnsd | 64 | 120 | 631 | 837 | **663** |
+| mdnsd, all | 138 | 120 | 656 | 831 | **596** |
+| Avahi | 106 | 120 | 112 | 109 | **111** |
+| mdns-repeater | 177 | 172 | 176 | 178 | **176** |
 
+The number of devices each network sees:
 | Devices | net1 | net2 | net3 | net4 |
 |---|--:|--:|--:|--:|
 | mdnsd | 0 | 20 | 20 | 41 |
 | mdnsd, all | 40 | 21 | 21 | 41 |
 | Avahi | 40 | 21 | 21 | 41 |
+| mdns-repeater | 40 | 21 | 21 | 41 |
 
 ## Performance
 
