@@ -57,8 +57,8 @@ pub const DEFAULT_SOCKET: &str = "/run/mdnsd/mdnsd.sock";
 /// Anyone may use it: what it tells is what is multicast on the link, and the
 /// one request that does anything, `probe`, is one a user could send themselves.
 pub const DEFAULT_SOCKET_MODE: u32 = 0o666;
-/// How much the daemon says unless `LogLevel=` says: what has gone wrong with it, and no more.
-pub const DEFAULT_LOG_LEVEL: Level = Level::Error;
+/// How much the daemon says unless `LogLevel=` says: what has gone wrong with it, and how it started, and no more.
+pub const DEFAULT_LOG_LEVEL: Level = Level::Notice;
 
 /// Probing more often than this would be a flood, not a probe.
 const MIN_PROBE_INTERVAL: Duration = Duration::from_secs(10);
@@ -684,7 +684,7 @@ impl Config {
                     }
                     ("advertise", "ttl") => config.advertise.last_mut().unwrap().ttl = parse_host_ttl(&value, lineno, "TTL")?,
                     ("daemon", "loglevel") => {
-                        config.log_level = Level::parse(&value).ok_or_else(|| anyhow!("line {lineno}: LogLevel= must be error, warn, info or debug, not {value:?}"))?;
+                        config.log_level = Level::parse(&value).ok_or_else(|| anyhow!("line {lineno}: LogLevel= must be error, notice, warn, info or debug, not {value:?}"))?;
                     }
                     ("ipc", "avahisocket") => config.avahi_socket = Some(value).filter(|v| !v.is_empty()),
                     ("ipc", "socket") => {

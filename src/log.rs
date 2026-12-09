@@ -1,5 +1,7 @@
-//! What the daemon says about itself, and how much of it: four levels, `error` (what has gone
-//! wrong with the daemon itself), `warn` (what a device on the network is having trouble with), `info` (as well, what it does: how it
+//! What the daemon says about itself, and how much of it: five levels, `error` (what has gone
+//! wrong with the daemon itself), `notice` (as well, how it started: what it was told and what it
+//! makes of that, so that a few lines say what it is running as), `warn` (what the network will
+//! not carry), `info` (as well, what it does: how it
 //! was set up, and the devices that come and go) and `debug`, set once at startup, by the config
 //! (`LogLevel=`) or the command line, each `-v` a level more and each `-q` a level less.
 //!
@@ -15,15 +17,20 @@ use alloc::string::String;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
     Error,
+    Notice,
     Warn,
     Info,
     Debug,
 }
 
 impl Level {
+    /// Every level, the least said first. That is how much is said, not how bad: `warn` is worse than
+    /// `notice`, and is said after it, as it is the more that there may be.
+    pub const ALL: [Level; 5] = [Level::Error, Level::Notice, Level::Warn, Level::Info, Level::Debug];
+
     /// The level a name is for, in any case.
     pub fn parse(name: &str) -> Option<Level> {
-        [Level::Error, Level::Warn, Level::Info, Level::Debug].into_iter().find(|level| level.name().eq_ignore_ascii_case(name))
+        Level::ALL.into_iter().find(|level| level.name().eq_ignore_ascii_case(name))
     }
 
     /// The level `by` steps more said, or less if it is negative, as far as there are levels.
@@ -35,16 +42,18 @@ impl Level {
     pub fn name(self) -> &'static str {
         match self {
             Level::Error => "error",
+            Level::Notice => "notice",
             Level::Warn => "warn",
             Level::Info => "info",
             Level::Debug => "debug",
         }
     }
 
-    /// Its syslog priority: err, warning, info, debug.
+    /// Its syslog priority: err, notice, warning, info, debug.
     fn priority(self) -> u8 {
         match self {
             Level::Error => 3,
+            Level::Notice => 5,
             Level::Warn => 4,
             Level::Info => 6,
             Level::Debug => 7,
@@ -52,7 +61,7 @@ impl Level {
     }
 
     fn from_u8(value: u8) -> Level {
-        [Level::Error, Level::Warn, Level::Info, Level::Debug].into_iter().find(|level| *level as u8 == value).unwrap_or(Level::Debug)
+        Level::ALL.into_iter().find(|level| *level as u8 == value).unwrap_or(Level::Debug)
     }
 }
 
@@ -128,6 +137,9 @@ macro_rules! failed {
 
 macro_rules! error {
     ($($arg:tt)*) => { $crate::log::emit($crate::log::Level::Error, format_args!($($arg)*)) };
+}
+macro_rules! notice {
+    ($($arg:tt)*) => { $crate::log::emit($crate::log::Level::Notice, format_args!($($arg)*)) };
 }
 #[allow(unused_macros)]
 macro_rules! warn {

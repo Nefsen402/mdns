@@ -146,11 +146,11 @@ fn interfaces_may_be_kept_out_and_that_wins() {
 }
 
 #[test]
-fn the_log_level_is_error_unless_set_and_is_one_of_four() {
+fn the_log_level_is_notice_unless_set_and_is_one_of_five() {
     use crate::log::Level;
     let level = |text: &str| Config::parse(&format!("[Segment]\nName=s\nInterfaces=a\n{text}")).map(|c| c.log_level);
-    assert_eq!(level("").unwrap(), Level::Error);
-    for (name, want) in [("error", Level::Error), ("warn", Level::Warn), ("Info", Level::Info), ("DEBUG", Level::Debug)] {
+    assert_eq!(level("").unwrap(), Level::Notice);
+    for (name, want) in [("error", Level::Error), ("notice", Level::Notice), ("warn", Level::Warn), ("Info", Level::Info), ("DEBUG", Level::Debug)] {
         assert_eq!(level(&format!("[Daemon]\nLogLevel={name}\n")).unwrap(), want, "{name}");
     }
     let bad = level("[Daemon]\nLogLevel=loud\n").unwrap_err().to_string();

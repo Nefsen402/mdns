@@ -8,7 +8,7 @@ extern crate alloc;
 // First, for its print macros.
 #[macro_use]
 mod runtime;
-// Right after, for its macros: error!, warn!, info! and debug!.
+// Right after, for its macros: error!, notice!, warn!, info! and debug!.
 #[macro_use]
 mod log;
 // Shared with mdnsctl, whose options take values; the daemon's take none.
@@ -98,6 +98,7 @@ fn daemon(args: Vec<String>) -> Result<()> {
     let config = Config::load(&path)?;
     // The command line is for one run, and the config for every one.
     log::set_level(config.log_level.shifted(verbosity));
+    notice!("mdnsd {}, configuration {}", env!("CARGO_PKG_VERSION"), path);
 
     // What any interface uses, for what is shared by them all: those that are
     // named, and any other, which has what is set for every interface.
@@ -136,9 +137,9 @@ fn daemon(args: Vec<String>) -> Result<()> {
         let segment =
             Segment::with_options(Vec::new(), &seg.untrusted, seg.advertise.clone(), seg.reflected_when.clone(), seg.reflect_ttl)
             .with_context(|| format!("starting segment {:?}", seg.name))?;
-        info!("segment {:?}: {}", seg.name, seg.interfaces.join(", "));
+        notice!("segment {:?}: {}", seg.name, seg.interfaces.join(", "));
         if !seg.untrusted.is_empty() {
-            info!("segment {:?}: {} not told about the others", seg.name, seg.untrusted.join(", "));
+            notice!("segment {:?}: {} not told about the others", seg.name, seg.untrusted.join(", "));
         }
         let when = &seg.reflected_when;
         if *when != config::ReflectedWhen::default() {
@@ -147,20 +148,20 @@ fn daemon(args: Vec<String>) -> Result<()> {
                 .filter(|(on, _)| *on)
                 .map(|(_, name)| *name)
                 .collect();
-            info!("segment {:?}: reflecting devices that have: {}", seg.name, needs.join(", "));
+            notice!("segment {:?}: reflecting devices that have: {}", seg.name, needs.join(", "));
         }
         if !seg.advertise.is_all() {
-            info!("segment {:?}: reflecting services of types: {}", seg.name, seg.advertise.words().join(", "));
+            notice!("segment {:?}: reflecting services of types: {}", seg.name, seg.advertise.words().join(", "));
         }
         match seg.advertise.neighbours {
-            Neighbours::Always => info!("segment {:?}: reflecting the addresses from the neighbour table of every family", seg.name),
+            Neighbours::Always => notice!("segment {:?}: reflecting the addresses from the neighbour table of every family", seg.name),
             Neighbours::LinkLocal => {}
             Neighbours::Never => {
-                info!("segment {:?}: reflecting only the addresses devices announce, not those from the neighbour table", seg.name)
+                notice!("segment {:?}: reflecting only the addresses devices announce, not those from the neighbour table", seg.name)
             }
         }
         if let Some(ttl) = seg.reflect_ttl {
-            info!("segment {:?}: announcing reflected devices with a TTL of {}s", seg.name, ttl.as_secs());
+            notice!("segment {:?}: announcing reflected devices with a TTL of {}s", seg.name, ttl.as_secs());
         }
         segments.push(Group { name: seg.name.clone(), segment });
     }
@@ -174,7 +175,7 @@ fn daemon(args: Vec<String>) -> Result<()> {
     let mut ifaces = Ifaces { config: &config, hub, groups: &segments, live: Vec::new(), seen: HashSet::new(), skipped: HashSet::new() };
     for interface in &interfaces {
         if ifaces.add(&interface.name)? == Opened::Absent {
-            info!("{}: not there yet; waiting for it", interface.name);
+            notice!("{}: not there yet; waiting for it", interface.name);
         }
     }
 
@@ -229,17 +230,17 @@ fn describe(interface: &config::Interface) {
     let name = &interface.name;
     if !interface.peers.is_empty() {
         let peers: Vec<String> = interface.peers.iter().map(|peer| format!("{peer}:{}", interface.peer_port)).collect();
-        info!("{name}: talking to {} alone, not to the groups: only what they send is heard", peers.join(", "));
+        notice!("{name}: talking to {} alone, not to the groups: only what they send is heard", peers.join(", "));
     }
     match interface.min_lifetime.as_secs() {
         0 => info!("{name}: keeping a device for as long as its records say"),
         kept => info!("{name}: keeping a device for at least {kept}s after it was last heard from"),
     }
     if interface.reannounce {
-        info!("{name}: announcing reflected devices again at 80% of their TTL, changed or not");
+        notice!("{name}: announcing reflected devices again at 80% of their TTL, changed or not");
     }
     if !interface.active {
-        info!("{name}: not active, asking only what is asked: no probe, and devices are not asked to answer again before they expire");
+        notice!("{name}: not active, asking only what is asked: no probe, and devices are not asked to answer again before they expire");
     }
     let forwarding = match interface.forward {
         Forward::Always => "every question asked on the others of its segments".to_string(),
@@ -256,21 +257,21 @@ fn describe(interface: &config::Interface) {
             if interface.active { "devices" } else { "the devices a watch is for" },
             before.as_secs()
         ),
-        None => info!("{name}: refreshing devices before they expire is off, but for the devices a watch is for ({}s before)", config::DEFAULT_REFRESH_BEFORE.as_secs()),
+        None => notice!("{name}: refreshing devices before they expire is off, but for the devices a watch is for ({}s before)", config::DEFAULT_REFRESH_BEFORE.as_secs()),
     }
     if let Some(span) = interface.refresh_after_expiry {
         info!("{name}: asking devices that expired to answer again for {}s more, less and less often", span.as_secs());
     }
     match interface.probe_interval {
         Some(interval) => {
-            info!("{name}: probing every {}s", interval.as_secs());
+            notice!("{name}: probing every {}s", interval.as_secs());
             // With refreshing on, each device is asked just before it
             // would expire, so a long interval only delays finding new
             // devices.
             // Most devices announce their addresses for two minutes.
             let kept = interface.min_lifetime.max(core::time::Duration::from_secs(120));
             if interface.refresh_before.is_none() && interval > kept {
-                info!(
+                notice!(
                     "warning: that is longer than the {}s a device is usually kept without being heard from, \
                      so devices on {name} whose records all expire sooner will come and go between probes",
                     kept.as_secs()
@@ -364,14 +365,14 @@ impl Ifaces<'_> {
         // is what this host sends itself. One that is named is wanted.
         if is_pattern_match(self.config, name) && listener::is_loopback(name) {
             if self.skipped.insert(name.to_string()) {
-                info!("{name}: a loopback interface, which a pattern does not take; name it to listen on it");
+                notice!("{name}: a loopback interface, which a pattern does not take; name it to listen on it");
             }
             return Ok(Opened::Absent);
         }
         let interface = self.config.interface(name);
         if listener::families(&interface).is_empty() {
             if self.skipped.insert(name.to_string()) {
-                info!("{name}: IPv4= and IPv6= are both off for it");
+                notice!("{name}: IPv4= and IPv6= are both off for it");
             }
             return Ok(Opened::Absent);
         }
@@ -381,7 +382,7 @@ impl Ifaces<'_> {
         // waited for waits: IPv6 is listened to when IPv4 cannot be yet.
         iface.missing = listener::missing(&interface);
         if !iface.missing.is_empty() {
-            info!("{name}: no IPv4 address yet: IPv4 is listened to when it has one");
+            notice!("{name}: no IPv4 address yet: IPv4 is listened to when it has one");
         }
         if iface.missing.len() == listener::families(&interface).len() {
             return Ok(Opened::Waiting);

@@ -533,9 +533,13 @@ class Logging(Case):
         self.assertTrue(until(announced, 10), "it was not heard\n" + "\n".join(d.log()))
         return d, dev
 
-    def test_by_default_it_says_only_what_has_gone_wrong(self):
+    def test_by_default_it_says_how_it_started_and_what_has_gone_wrong_and_not_what_it_does(self):
         d, _ = self.run_with("", log_level=None)
-        self.assertEqual(d.log(), [], "what it does is not said")
+        log = d.log()
+        self.assertEqual(len(log), 3, "only how it started, and not what it does: " + repr(log))
+        self.assertTrue(log[0].startswith("mdnsd ") and "configuration " in log[0], log)
+        self.assertEqual(log[1], 'segment "s": ra, rb')
+        self.assertTrue(log[2].startswith("ipc: listening on "), log)
 
     def test_with_info_it_says_what_it_does_and_marks_nothing_without_a_journal(self):
         d, _ = self.run_with("[Daemon]\nLogLevel=info\n")
@@ -547,7 +551,10 @@ class Logging(Case):
     def test_under_the_journal_each_line_has_its_priority(self):
         d, _ = self.run_with("", env={"JOURNAL_STREAM": "8:12345"})
         log = d.log()
-        self.assertTrue(log and all(line.startswith("<6>") for line in log), log)
+        # How it started is a notice, and what it does is info.
+        self.assertTrue(log and all(line.startswith(("<5>", "<6>")) for line in log), log)
+        self.assertTrue(log[0].startswith("<5>mdnsd "), log)
+        self.assertTrue(any(line.startswith("<6>") and "added tv.local" in line for line in log), log)
 
     def test_with_debug_it_says_what_it_would_not_otherwise(self):
         la, lb = self.two_links()

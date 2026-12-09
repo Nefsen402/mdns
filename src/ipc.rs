@@ -191,7 +191,7 @@ impl Server {
     /// that a bad path or a second instance is reported at startup.
     pub fn bind(path: &str, mode: rustix::fs::RawMode) -> Result<Server> {
         let listener = bind(path, mode)?;
-        info!("ipc: listening on {path}");
+        notice!("ipc: listening on {path}");
         Ok(Server { listener, clients: Vec::new(), next_watch: 0, watched: false })
     }
 

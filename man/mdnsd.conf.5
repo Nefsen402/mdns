@@ -52,17 +52,23 @@ Optional.
 How much the daemon says, on its standard error (which
 the journal takes, under systemd):
 .BR error ,
+.BR notice ,
 .BR warn ,
 .B info
 or
 .BR debug ,
-each with what is above it.
+each with what is above it: they are in the order of how much is said, not of how
+bad it is.
+.B error
+is only what has gone wrong with the daemon itself.
 Default
-.BR error :
-only what has gone wrong with the daemon itself.
+.BR notice :
+as well, how it started: the version and configuration file, the segments and
+what is untrusted in them, the interfaces it is waiting for, and what it was
+told that is not the usual, a few lines that say what it is running as.
 .B warn
-says as well what a device or the network is having trouble with: a send that
-no route or peer will take.
+says as well what the network will not carry: a send that no route or peer
+will take.
 .B info
 says as well what it does: how it was set up, and the devices that come and
 go; and

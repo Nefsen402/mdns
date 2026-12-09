@@ -25,8 +25,10 @@ fn the_levels_move_as_far_as_there_are_some() {
     assert_eq!(Warn.shifted(1), Info);
     assert_eq!(Warn.shifted(2), Debug);
     assert_eq!(Warn.shifted(9), Debug);
-    assert_eq!(Warn.shifted(-1), Error);
+    assert_eq!(Warn.shifted(-1), Notice);
     assert_eq!(Warn.shifted(-9), Error);
+    assert_eq!(Notice.shifted(-1), Error);
+    assert_eq!(Error.shifted(1), Notice);
     assert_eq!(Debug.shifted(-1), Info);
     assert_eq!(Info.shifted(0), Info);
 }

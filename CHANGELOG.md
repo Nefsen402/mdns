@@ -4,12 +4,14 @@
 
 #### Changed
 
-- Log levels: `error`, `warn`, `info` and `debug`, set with `LogLevel=` in a new
-  `[Daemon]` section, or for one run with `-v` (a level more) and `-q` (a level
-  less). The default is `error`, so the daemon says only what has gone wrong
-  with it: what the network will not carry needs `warn`, and what it does (how
-  it was set up, devices that come and go) `info`, as before there were levels.
-  Under systemd each line carries its priority for the journal.
+- Log levels: `error`, `notice`, `warn`, `info` and `debug`, set with `LogLevel=`
+  in a new `[Daemon]` section, or for one run with `-v` (a level more) and `-q`
+  (a level less). The default is `notice`: what has gone wrong with the daemon,
+  and how it started (a few lines: version, configuration file, segments,
+  interfaces it waits for, what is set that is not the usual), so that what is
+  pasted says what it was running as. What the network will not carry needs
+  `warn`, and what it does (devices that come and go) `info`, as before there
+  were levels. Under systemd each line carries its priority for the journal.
 - What the network will not carry (no route, a tunnel peer with no address to
   send to, an interface going away: `ENETDOWN`, `ENETUNREACH`, `EHOSTUNREACH`,
   `ENOKEY`, `EDESTADDRREQ` and the like) is said at `warn`, as it is outside
