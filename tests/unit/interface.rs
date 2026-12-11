@@ -610,12 +610,6 @@ fn what_an_interface_asked_in_a_probe_is_not_asked_again_when_it_is_asked_elsewh
     // Asked elsewhere now, it is not asked again; another type is.
     assert_eq!(seg.query_question(&[question("_http._tcp.local", rtype::PTR)]).unwrap(), 0);
     assert_eq!(seg.query_question(&[question("_ipp._tcp.local", rtype::PTR)]).unwrap(), 1);
-
-    // Forgotten with the devices, as when the interface goes and comes back.
-    recv(&rx).unwrap();
-    seg.forget_discovered();
-    let later = Instant::now() + Duration::from_secs(2);
-    assert_eq!(seg.query_question_at(&[question("_ipp._tcp.local", rtype::PTR)], later).unwrap(), 1);
 }
 
 /// A device that is gone is not there to answer what was asked of it: what is
@@ -835,10 +829,12 @@ fn an_announcement_that_fails_is_tried_again() {
 
     let (socket, dest) = broken();
     seg.attach(Link::to(Family::V4, fd(socket), dest));
+    // The second announcement, a second on, is the one that fails.
     let before = Instant::now();
-    assert!(seg.announce_all().is_err());
+    let due = before + ANNOUNCE_REPEAT;
+    assert!(seg.reannounce(due).is_err());
     let retry = retry_of(&seg, "tv.local").expect("to be tried again");
-    assert!(retry >= before + ANNOUNCE_RETRY && retry <= Instant::now() + ANNOUNCE_RETRY);
+    assert_eq!(retry, due + ANNOUNCE_RETRY);
 
     // Not before then.
     seg.reannounce(before).unwrap();
@@ -1405,11 +1401,9 @@ fn goodbyes_over_both_families_leave_in_either_order() {
     }
 }
 
-/// When the interface goes, the interface lets go of its sockets and of the
-/// devices on it, and keeps what it announces; when it is back, that is
-/// announced again.
+/// When the interface goes, it lets go of its sockets and of the devices on it.
 #[test]
-fn an_interface_that_goes_and_comes_back() {
+fn an_interface_that_goes_lets_go_of_its_link_and_its_devices() {
     let (seg, rx) = wired();
     let events = seg.subscribe();
     hear(&seg, "10.0.1.7", vec![a_record("nas.local", "10.0.1.7"), srv("NAS._smb._tcp.local", 445, "nas.local")]);
@@ -1418,23 +1412,12 @@ fn an_interface_that_goes_and_comes_back() {
     repeat(&seg, &rx);
     events.try_iter().count();
 
-    // Gone: the devices heard on it are forgotten, what it announces kept.
     seg.detach_all();
     seg.forget_discovered();
     assert!(seg.devices().is_empty());
     assert!(matches!(events.try_recv(), Ok(Event::Removed(d)) if d.borrow().hostname.as_deref() == Some("nas.local")));
-    assert_eq!(seg.reflected_devices().len(), 1);
-    seg.announce_all().unwrap();
+    assert!(seg.reannounce(Instant::now() + Duration::from_secs(3600)).is_ok());
     assert!(recv(&rx).is_none(), "nothing goes out without a socket");
-
-    // Back: a new socket, and everything announced again.
-    let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
-    seg.attach(Link::to(Family::V4, fd(tx), rx.local_addr().unwrap()));
-    seg.announce_all().unwrap();
-    let m = recv(&rx).expect("announced again");
-    assert!(m.answers.iter().any(|r| r.name == "tv.local" && r.ttl > 0));
-    // As anything announced anew: twice.
-    assert!(repeat(&seg, &rx).answers.iter().any(|r| r.name == "tv.local" && r.ttl > 0));
 }
 
 #[test]

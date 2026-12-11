@@ -335,8 +335,6 @@ struct Iface {
     /// join the group by yet (IPv4, where the sockets are shared): they are
     /// joined when it has one.
     missing: Vec<Family>,
-    /// Its MTU, once known: what a packet sent on it may hold follows it.
-    mtu: Option<u32>,
     /// What it hears and says with, which the event loop reads when it is
     /// readable. Where one socket per family is shared by every interface it
     /// has none to read: it is the hub's, which joins the group on this
@@ -518,7 +516,6 @@ impl Iface {
                 .collect(),
             index,
             missing: Vec::new(),
-            mtu: None,
             link: Rc::default(),
         }
     }
@@ -579,11 +576,11 @@ impl Iface {
     /// Take the interface's MTU, if it is known and new: packets sent on it
     /// are kept within what it leaves.
     fn take_mtu(&mut self, mtu: Option<u32>) {
-        let Some(mtu) = mtu.filter(|&m| Some(m) != self.mtu) else { return };
+        let known = self.interface.stats().mtu;
+        let Some(mtu) = mtu.filter(|&m| Some(m) != known) else { return };
         let max_packet = self.interface.set_mtu(mtu);
-        let how = if self.mtu.is_some() { "now" } else { "is" };
+        let how = if known.is_some() { "now" } else { "is" };
         info!("{}: MTU {how} {mtu}: packets of at most {max_packet} bytes", self.name());
-        self.mtu = Some(mtu);
     }
 
     /// The descriptors of its sockets, for the event loop to wait on.

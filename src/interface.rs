@@ -791,11 +791,6 @@ impl Remembered {
             self.forget(service.instance(), &[SRV, TXT, ANY]);
         }
     }
-
-    fn clear(&mut self) {
-        self.seen.clear();
-        self.order.clear();
-    }
 }
 
 impl State {
@@ -1398,8 +1393,9 @@ impl Interface {
         self.state.borrow().link.families()
     }
 
-    /// Give the interface its link, replacing an earlier one. Without any (as in
-    /// unit tests), what is reflected is recorded but nothing goes on the wire.
+    /// Give the interface its link. The daemon does it once, when it makes the
+    /// interface; a later one replaces it, as the unit tests do to mend a link.
+    /// Without any, what is reflected is recorded but nothing goes on the wire.
     pub fn attach(&self, link: impl Into<Rc<Link>>) {
         let mut state = self.state.borrow_mut();
         state.link = link.into();
@@ -1588,43 +1584,13 @@ impl Interface {
         first_err.map_or(Ok(()), Err)
     }
 
-    /// Let go of every way to send, as when the interface is gone: what is
-    /// announced here is kept, to announce again once it is back.
+    /// Let go of every way to send, as when the interface is gone, so that
+    /// what is withdrawn after is not sent on a link that is not there. The
+    /// interface is dropped then: one that comes back is made again.
     pub fn detach_all(&self) {
         let mut state = self.state.borrow_mut();
         state.link = Rc::default();
         state.sync_refresh();
-    }
-
-    /// Announce again everything announced here, as when the interface has
-    /// come back: whoever is on it now may never have heard it. A failed send
-    /// is retried by [`Interface::reannounce`].
-    pub fn announce_all(&self) -> Result<()> {
-        let now = Instant::now();
-        let mut guard = self.state.borrow_mut();
-        let State { hosts, link, max_packet, .. } = &mut *guard;
-        let mut first_err = None;
-        for key in hosts.hosts_all() {
-            let Some(m) = hosts.get(&key) else { continue };
-            let Some(device) = &m.shown else { continue };
-            let records = device.device.borrow().announcement(&device.how, device.host_ttl(), m.other_ttl);
-            match send(link, *max_packet, &records) {
-                Ok(()) => {
-                    hosts.edit(&key, |m| {
-                        m.announced = now;
-                        m.repeat = true;
-                        m.last_sent = now;
-                        m.retry = None;
-                    });
-                }
-                Err(e) => {
-                    hosts.edit(&key, |m| m.retry = Some(now + ANNOUNCE_RETRY));
-                    first_err.get_or_insert(e);
-                }
-            }
-        }
-        drop(guard);
-        first_err.map_or(Ok(()), Err)
     }
 
     /// Handle a datagram that came in on this interface, if it is of a host
@@ -1699,12 +1665,10 @@ impl Interface {
 
     /// Forget every device discovered here, as when the interface is gone:
     /// they cannot be reached through it, and their copies elsewhere are
-    /// withdrawn. They are found again once it is back, and so is what they
-    /// answer: the questions asked here before are forgotten with them.
+    /// withdrawn.
     pub fn forget_discovered(&self) {
         let mut guard = self.state.borrow_mut();
         let state = &mut *guard;
-        state.asked.clear();
         let touched = state.tracker.forget();
         state.report(touched, Instant::now());
     }
