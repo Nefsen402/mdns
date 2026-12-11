@@ -85,6 +85,8 @@
 //! group or host it was sent to. `received` is what the daemon acted on: a datagram
 //! that did not parse, or came from a host the interface does not hear, is not
 //! counted. A wiretap is for those.
+//! Counts are of the time the interface has been up: one that goes down is not listed, and
+//! is counted from nothing when it comes back.
 //!
 //! A device is listed once, whichever family it was heard over, with its
 //! `addresses` of both: routable ones first (IPv4, then global or ULA IPv6),

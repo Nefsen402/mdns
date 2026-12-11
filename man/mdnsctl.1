@@ -320,6 +320,7 @@ What has been heard is what the daemon acted on:
 a datagram that was nonsense, or from a host the interface does not hear, is
 not counted, and a packet capture is for those.
 What has been sent is each datagram once for each group or host it went to.
+These are counted from when the interface came up: one that goes down is not listed, and starts again from nothing when it comes back.
 Under each timer is everything it is waiting for, soonest first, which is what
 it is set to the first of:
 .B expire

@@ -216,11 +216,6 @@ impl Link {
         self.traffic.get()
     }
 
-    /// Carry on from what another link had, as an interface does that is given a new one.
-    pub fn resume(&self, traffic: Traffic) {
-        self.traffic.set(traffic);
-    }
-
     /// Count a datagram of `bytes` that was heard and acted on.
     pub fn heard(&self, bytes: usize) {
         let mut t = self.traffic.get();

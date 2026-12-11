@@ -4111,9 +4111,7 @@ fn it_counts_what_it_sends_and_what_it_acts_on() {
     seg.hear(from, Some("10.7.7.7".parse().unwrap()), &heard);
     assert_eq!(seg.stats().traffic.received_packets, 1, "to the daemon itself, from a network it is not on");
 
-    // A new link carries on from the old one's count, and the MTU is what it was told.
-    repair(&seg, &rx);
-    assert_eq!(seg.stats().traffic, got);
+    // The MTU is what it was told.
     seg.set_mtu(1400);
     assert_eq!(seg.stats().mtu, Some(1400));
     assert_eq!(seg.stats().max_packet, 1352);

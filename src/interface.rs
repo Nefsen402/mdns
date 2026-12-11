@@ -1402,10 +1402,7 @@ impl Interface {
     /// unit tests), what is reflected is recorded but nothing goes on the wire.
     pub fn attach(&self, link: impl Into<Rc<Link>>) {
         let mut state = self.state.borrow_mut();
-        let link = link.into();
-        // What was sent and heard before is still so.
-        link.resume(state.link.traffic());
-        state.link = link;
+        state.link = link.into();
         state.sync_refresh();
     }
 
