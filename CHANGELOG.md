@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+#### Added
+
+- `mdnsctl interfaces` lists each interface with its MTU and what it has sent and
+  heard: packets, the size of one on average and packets a second. What is heard
+  is what the daemon acted on, not what was nonsense. The control socket has it
+  as `interfaces`.
+
 ## 1.1.0
 
 #### Changed

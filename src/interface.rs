@@ -32,7 +32,7 @@ use crate::config::{
 use crate::device::{Advertised, Device, ServiceParts, Shared, HOST_TTL, OTHER_TTL};
 use crate::message::{self, responses, service_ttls, Request, DEFAULT_MAX_PACKET, MIN_REFLECT_TTL};
 use crate::addr::{family_of, is_link_local, Family, Prefix};
-use crate::listener::{Link, MDNS_PORT};
+use crate::listener::{Link, Traffic, MDNS_PORT};
 use crate::codec::{Message, Question, Record};
 use crate::tracker::Event;
 
@@ -310,6 +310,18 @@ struct Probing {
     round: usize,
     next: Instant,
     sent: usize,
+}
+
+/// What an interface has done, for `interfaces`.
+#[derive(Clone, Copy, Debug)]
+pub struct Stats {
+    /// Its MTU, if it was told.
+    pub mtu: Option<u32>,
+    /// The most a packet sent on it may hold.
+    pub max_packet: usize,
+    /// How long ago it was made: what `traffic` is over.
+    pub age: Duration,
+    pub traffic: Traffic,
 }
 
 /// How an interface's upkeep has run, for `timers`.
@@ -663,6 +675,10 @@ struct State {
     reannounce: bool,
     /// The most a packet sent here may hold: what the interface's MTU leaves.
     max_packet: usize,
+    /// The MTU it was told, if it has been.
+    mtu: Option<u32>,
+    /// When the interface was made: what its traffic is counted from.
+    since: Instant,
     upkeep: Upkeep,
     /// The questions put to this interface on another's behalf, in lowercase,
     /// and when, for [`FORWARD_GAP`].
@@ -1234,6 +1250,7 @@ impl Interface {
             interface: interface.into(),
             state: Rc::new(RefCell::new(State {
                 max_packet: DEFAULT_MAX_PACKET,
+                since: Instant::now(),
                 own: Rc::new(Advertise::ALL),
                 // Those made first win, unless told otherwise.
                 priority: NEXT_PRIORITY.fetch_add(1, Ordering::Relaxed),
@@ -1280,8 +1297,21 @@ impl Interface {
     pub fn set_mtu(&self, mtu: u32) -> usize {
         let room = usize::try_from(mtu.saturating_sub(IP_UDP_HEADERS)).unwrap_or(usize::MAX);
         let max_packet = room.clamp(MIN_MAX_PACKET, MAX_MAX_PACKET);
-        self.state.borrow_mut().max_packet = max_packet;
+        let mut state = self.state.borrow_mut();
+        state.max_packet = max_packet;
+        state.mtu = Some(mtu);
         max_packet
+    }
+
+    /// What the interface has done on its link, and what it was told of it.
+    pub fn stats(&self) -> Stats {
+        let state = self.state.borrow();
+        Stats {
+            mtu: state.mtu,
+            max_packet: state.max_packet,
+            age: Instant::now().saturating_duration_since(state.since),
+            traffic: state.link.traffic(),
+        }
     }
 
     /// Whether what is announced here is announced again, at 80% of its TTL,
@@ -1372,7 +1402,10 @@ impl Interface {
     /// unit tests), what is reflected is recorded but nothing goes on the wire.
     pub fn attach(&self, link: impl Into<Rc<Link>>) {
         let mut state = self.state.borrow_mut();
-        state.link = link.into();
+        let link = link.into();
+        // What was sent and heard before is still so.
+        link.resume(state.link.traffic());
+        state.link = link;
         state.sync_refresh();
     }
 
@@ -1870,6 +1903,7 @@ impl Interface {
     pub fn handle(&self, from: SocketAddr, packet: &[u8]) -> Result<()> {
         match Message::parse(packet) {
             Ok(msg) => {
+                self.state.borrow().link.heard(packet.len());
                 self.apply(from.ip(), Instant::now(), Some(&msg));
                         self.respond(from, &msg)
             }

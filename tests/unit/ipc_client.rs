@@ -66,6 +66,7 @@ fn parses_commands_and_options() {
     assert_eq!(opts(&["probe"]).command, Command::Probe(None));
     assert_eq!(opts(&["probe", "IoT", "to", "br0"]).command, Command::Probe(Some("IoT to br0".into())));
     assert_eq!(opts(&["timers"]).command, Command::Timers);
+    assert_eq!(opts(&["interfaces"]).command, Command::Interfaces);
     assert_eq!(opts(&["watchers"]).command, Command::Watchers);
     assert_eq!(opts(&["watch", "IoT", "to", "br0"]).command, Command::Watch("IoT to br0".into()));
     for help in [&["--help"][..], &["segments", "-h"], &["devices", "--help"]] {
@@ -101,6 +102,7 @@ fn rejects_bad_command_lines() {
         &["devices", "  "],
         &["segments", "extra"],
         &["timers", "extra"],
+        &["interfaces", "extra"],
         &["watchers", "IoT"],
         &["watch"],
         &["watch", "  "],
@@ -134,8 +136,9 @@ fn man_page_covers_every_command_and_option() {
 #[test]
 fn usage_lists_every_command() {
     let text = help(None);
+    let width = COMMANDS.iter().map(|c| c.name.len()).max().unwrap() + 2;
     for command in COMMANDS {
-        assert!(text.contains(&format!("  {:<11}{}\n", command.name, command.about)), "{}: {text}", command.name);
+        assert!(text.contains(&format!("  {:<width$}{}\n", command.name, command.about)), "{}: {text}", command.name);
     }
 }
 
@@ -1180,4 +1183,34 @@ fn reports_server_and_connection_errors() {
     assert!(matches!(run(&missing, false, Command::Segments), Err(Failure::Connect(_))));
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_file(&path2);
+}
+
+#[test]
+fn renders_interfaces() {
+    let reply: Value = serde_json::from_str(
+        r#"{"ok":true,"interfaces":[
+            {"name":"br0","mtu":1500,"max_packet":1452,"age_ms":93000,"sent":{"packets":41,"bytes":9120},"received":{"packets":530,"bytes":88430}},
+            {"name":"wifi","mtu":null,"max_packet":1452,"age_ms":0,"sent":{"packets":0,"bytes":0},"received":{"packets":3,"bytes":300}}]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        render_interfaces(&reply).unwrap(),
+        "INTERFACE  MTU   RX PKTS  RX AVG  RX RATE  TX PKTS  TX AVG  TX RATE\n\
+         br0        1500  530      166B    5.69/s   41       222B    0.44/s\n\
+         wifi       -     3        100B    -        0        -       -\n"
+    );
+    assert!(render_interfaces(&serde_json::json!({"ok":true})).is_err());
+}
+
+#[test]
+fn interfaces_asks_the_daemon() {
+    const REPLY: &str = r#"{"ok":true,"interfaces":[{"name":"br0","mtu":1500,"max_packet":1452,"age_ms":1000,"sent":{"packets":1,"bytes":50},"received":{"packets":2,"bytes":200}}]}"#;
+    let (path, daemon) = fake_daemon("interfaces", REPLY);
+    let out = run(&path, false, Command::Interfaces).unwrap();
+    assert_eq!(daemon.join().unwrap(), "interfaces\n");
+    assert!(out.contains("br0") && out.contains("100B") && out.contains("2.00/s"), "{out}");
+
+    let (path, daemon) = fake_daemon("interfaces-json", REPLY);
+    assert_eq!(run(&path, true, Command::Interfaces).unwrap(), format!("{REPLY}\n"));
+    daemon.join().unwrap();
 }

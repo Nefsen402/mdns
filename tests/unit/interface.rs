@@ -9,6 +9,7 @@ use crate::config::{DEFAULT_MAX_DEVICES, DEFAULT_MIN_LIFETIME};
 use crate::device::{addr_of, edit, Origin, META_QUERY};
 use std::collections::BTreeSet;
 use crate::codec::RData;
+use crate::listener::Traffic;
 
 /// `socket` as the interface takes a socket.
 fn fd(socket: std::net::UdpSocket) -> rustix::fd::OwnedFd {
@@ -4085,4 +4086,35 @@ fn a_device_that_is_heard_again_is_not_asked_for_after_expiry() {
     seg.handle(sa("10.0.1.7"), &announcement(120)).unwrap();
     assert_eq!(seg.state.borrow().tracker.discovered.lingering_len(), 0);
     assert_eq!(seg.devices().len(), 1);
+}
+
+#[test]
+fn it_counts_what_it_sends_and_what_it_acts_on() {
+    let (seg, rx) = wired();
+    assert_eq!(seg.stats().traffic, Traffic::default());
+    assert_eq!(seg.stats().mtu, None);
+
+    // What goes out is counted by the datagram, with its size.
+    seg.add_reflected(OWN, &Shared::new(tv("10.0.1.9", &["TV"]))).unwrap();
+    let mut buf = [0u8; 9000];
+    let (n, _) = rx.recv_from(&mut buf).unwrap();
+    let sent = seg.stats().traffic;
+    assert_eq!((sent.sent_packets, sent.sent_bytes), (1, n as u64));
+
+    // What is heard and understood is counted; nonsense, and what the interface does not hear, is not.
+    let from: SocketAddr = "10.0.1.5:5353".parse().unwrap();
+    let heard = announcement(120);
+    seg.hear(from, None, &heard);
+    seg.hear(from, None, b"not dns at all");
+    let got = seg.stats().traffic;
+    assert_eq!((got.received_packets, got.received_bytes), (1, heard.len() as u64));
+    seg.hear(from, Some("10.7.7.7".parse().unwrap()), &heard);
+    assert_eq!(seg.stats().traffic.received_packets, 1, "to the daemon itself, from a network it is not on");
+
+    // A new link carries on from the old one's count, and the MTU is what it was told.
+    repair(&seg, &rx);
+    assert_eq!(seg.stats().traffic, got);
+    seg.set_mtu(1400);
+    assert_eq!(seg.stats().mtu, Some(1400));
+    assert_eq!(seg.stats().max_packet, 1352);
 }

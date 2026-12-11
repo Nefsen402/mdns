@@ -310,6 +310,16 @@ Each interface has one
 timer, which drops devices as they expire, asks the ones about to expire to
 answer again, and re-announces reflected devices; it is set for the earliest of
 those that is due, so this shows when the daemon will next do any of them.
+.TP
+.B interfaces
+List the interfaces, once each, with the MTU the daemon was told, and for
+what has been heard and sent on each the number of packets, their size on
+average and how many there are a second, over the time the interface has been
+there.
+What has been heard is what the daemon acted on:
+a datagram that was nonsense, or from a host the interface does not hear, is
+not counted, and a packet capture is for those.
+What has been sent is each datagram once for each group or host it went to.
 Under each timer is everything it is waiting for, soonest first, which is what
 it is set to the first of:
 .B expire
@@ -434,7 +444,6 @@ removed  ttl=0      plug.local  Plug S  10.0.1.9
 .RE
 .fi
 .PP
-and
 .B timers
 prints one line per timer:
 .PP
@@ -444,6 +453,17 @@ NAME                               STATE    DUE        RUNS  LAST RUN  TOOK
 upkeep br0                         waiting  in 1m 33s  4     3.5s ago  210us
   re-announce router.local                  in 1m 33s
   expire      10.0.0.10                     in 3m 02s
+.RE
+.fi
+.PP
+and
+.B interfaces
+prints one line per interface:
+.PP
+.nf
+.RS
+INTERFACE  MTU   RX PKTS  RX AVG  RX RATE  TX PKTS  TX AVG  TX RATE
+br0        1500  530      166B    0.43/s   41       222B    0.03/s
 .RE
 .fi
 .PP
@@ -469,8 +489,9 @@ Other successful replies carry
 and
 .BR devices ,
 .BR probed ,
+.BR timers ,
 or
-.BR timers ;
+.BR interfaces ;
 failures are
 .BR {"ok":false,"error":"..."} .
 .BR hostname ,

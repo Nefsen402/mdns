@@ -843,3 +843,23 @@ fn bind_replaces_stale_sockets_but_not_live_ones_or_files() {
     assert_eq!(fs::read_to_string(&path).unwrap(), "precious");
     fs::remove_file(&path).unwrap();
 }
+
+#[test]
+fn lists_each_interface_once_with_its_mtu_and_traffic() {
+    let (g, segs) = group("IoT", Family::V4, &["wifi", "eth"]);
+    let (g2, _) = group("other", Family::V4, &["wifi"]);
+    segs[0].set_mtu(1400);
+    announce(&segs[0], "10.0.1.7", "tv.local", "TV");
+
+    let reply: Value = serde_json::from_str(&handle(&[g, g2], &Watches::default(), "interfaces")).unwrap();
+    assert_eq!(reply["ok"], true);
+    let list = reply["interfaces"].as_array().unwrap();
+    let names: Vec<&str> = list.iter().map(|i| i["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["wifi", "eth"], "wifi, in two segments, once");
+    assert_eq!((list[0]["mtu"].as_u64(), list[0]["max_packet"].as_u64()), (Some(1400), Some(1352)));
+    assert!(list[1]["mtu"].is_null());
+    assert_eq!(list[0]["received"]["packets"], 1);
+    assert!(list[0]["received"]["bytes"].as_u64().unwrap() > 0);
+    assert_eq!((list[1]["received"]["packets"].as_u64(), list[1]["sent"]["packets"].as_u64()), (Some(0), Some(0)));
+    assert!(list[0]["age_ms"].is_u64());
+}

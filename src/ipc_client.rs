@@ -91,6 +91,7 @@ enum Command {
     Subscribe(Subscription),
     Watchers,
     Timers,
+    Interfaces,
 }
 
 /// The segment of `devices` or `watch`, and the service types to ask for and
@@ -192,6 +193,7 @@ const COMMANDS: &[CommandInfo] = &[
     },
     CommandInfo { name: "watchers", about: "List the watches open on the daemon, and who holds them", args: "", arguments: &[], options: &[] },
     CommandInfo { name: "timers", about: "List the timers the daemon has scheduled", args: "", arguments: &[], options: &[] },
+    CommandInfo { name: "interfaces", about: "List the interfaces, with their MTU and the packets they have sent and heard", args: "", arguments: &[], options: &[] },
 ];
 
 const GLOBAL_OPTIONS: &[(&str, &str)] = &[
@@ -393,6 +395,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Options, Early> 
         _ if !words.is_empty() => return Err(usage(&format!("unexpected argument '{}' found", words[0]))),
         "segments" => Command::Segments,
         "watchers" => Command::Watchers,
+        "interfaces" => Command::Interfaces,
         _ => Command::Timers,
     };
     Ok(Options { socket, json, segmented, verbose, command })
@@ -1168,6 +1171,7 @@ fn execute(opts: &Options) -> Result<String, Failure> {
         Command::Probe(Some(name)) => (format!("probe {name}"), PROBE_TIMEOUT),
         Command::Watchers => ("watchers".to_string(), TIMEOUT),
         Command::Timers => ("timers".to_string(), TIMEOUT),
+        Command::Interfaces => ("interfaces".to_string(), TIMEOUT),
         Command::Watch(_) => unreachable!("watch streams: see watch()"),
         Command::Subscribe(_) => unreachable!("subscribe streams: see subscribe()"),
     };
@@ -1192,6 +1196,7 @@ fn execute(opts: &Options) -> Result<String, Failure> {
         Command::Probe(_) => render_probe(&reply),
         Command::Watchers => render_watchers(&reply, user_name, command_line),
         Command::Timers => render_timers(&reply),
+        Command::Interfaces => render_interfaces(&reply),
         Command::Watch(_) => unreachable!("watch streams: see watch()"),
         Command::Subscribe(_) => unreachable!("subscribe streams: see subscribe()"),
     }
@@ -1290,6 +1295,35 @@ fn render_timers(reply: &Value) -> Result<String, Failure> {
             row.resize(6, String::new());
             rows.push(row);
         }
+    }
+    Ok(table(&rows))
+}
+
+/// One line per interface: its MTU, and for what it has heard and sent the number of packets, the size
+/// of one on average, and how many a second over the time it has been there. Whole numbers, as a
+/// fraction would pull in the code to print one.
+fn render_interfaces(reply: &Value) -> Result<String, Failure> {
+    let list = reply["interfaces"].as_array().ok_or_else(bad_reply)?;
+    let head = ["INTERFACE", "MTU", "RX PKTS", "RX AVG", "RX RATE", "TX PKTS", "TX AVG", "TX RATE"];
+    let mut rows = vec![head.map(String::from).to_vec()];
+    for iface in list {
+        let age = iface["age_ms"].as_u64().ok_or_else(bad_reply)?;
+        let mut row = vec![
+            iface["name"].as_str().ok_or_else(bad_reply)?.to_string(),
+            iface["mtu"].as_u64().map_or("-".to_string(), |m| m.to_string()),
+        ];
+        for way in ["received", "sent"] {
+            let packets = iface[way]["packets"].as_u64().ok_or_else(bad_reply)?;
+            let bytes = iface[way]["bytes"].as_u64().ok_or_else(bad_reply)?;
+            row.push(packets.to_string());
+            row.push(bytes.checked_div(packets).map_or("-".to_string(), |average| format!("{average}B")));
+            // Hundredths of a packet a second.
+            row.push(match packets.saturating_mul(100_000).checked_div(age) {
+                None => "-".to_string(),
+                Some(hundredths) => format!("{}.{:02}/s", hundredths / 100, hundredths % 100),
+            });
+        }
+        rows.push(row);
     }
     Ok(table(&rows))
 }

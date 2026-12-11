@@ -29,6 +29,7 @@
 use alloc::ffi::CString;
 use alloc::format;
 use alloc::vec::Vec;
+use core::cell::Cell;
 use core::ffi::CStr;
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 
@@ -135,6 +136,8 @@ fn peers_missing(interface: &config::Interface) -> Vec<Family> {
 /// says goes to everyone on the link, which is each family's group.
 #[derive(Default)]
 pub struct Link {
+    /// What it has said and heard, as it is told.
+    traffic: Cell<Traffic>,
     /// What it hears with, a socket for each family, for the event loop to
     /// read when they are readable. None where one socket for each family is
     /// shared by every interface, which is the hub's.
@@ -143,6 +146,15 @@ pub struct Link {
     /// The hosts it talks to alone, instead of to the groups: only what they
     /// send is heard.
     peers: Vec<IpAddr>,
+}
+
+/// How many datagrams, and how many bytes in them, a link has sent and has acted on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Traffic {
+    pub sent_packets: u64,
+    pub sent_bytes: u64,
+    pub received_packets: u64,
+    pub received_bytes: u64,
 }
 
 /// A way to send over one family, to everyone on the link over it.
@@ -199,6 +211,34 @@ impl Link {
         self.peers.contains(&addr)
     }
 
+    /// What it has sent, and what it has heard that it acted on.
+    pub fn traffic(&self) -> Traffic {
+        self.traffic.get()
+    }
+
+    /// Carry on from what another link had, as an interface does that is given a new one.
+    pub fn resume(&self, traffic: Traffic) {
+        self.traffic.set(traffic);
+    }
+
+    /// Count a datagram of `bytes` that was heard and acted on.
+    pub fn heard(&self, bytes: usize) {
+        let mut t = self.traffic.get();
+        t.received_packets += 1;
+        t.received_bytes += bytes as u64;
+        self.traffic.set(t);
+    }
+
+    /// Send `bytes` to `dest` with `out`, and count it if it went.
+    fn send_to(&self, out: &Out, bytes: &[u8], dest: SocketAddr) -> core::result::Result<(), Errno> {
+        out.sender.send_to(bytes, dest)?;
+        let mut t = self.traffic.get();
+        t.sent_packets += 1;
+        t.sent_bytes += bytes.len() as u64;
+        self.traffic.set(t);
+        Ok(())
+    }
+
     /// Whether it is used over no family: it says nothing, and hears nothing.
     pub fn is_empty(&self) -> bool {
         self.outs.is_empty()
@@ -228,7 +268,7 @@ impl Link {
         let mut first_err = None;
         for out in &self.outs {
             for &dest in &out.to {
-                if let Err(e) = out.sender.send_to(bytes, dest) {
+                if let Err(e) = self.send_to(out, bytes, dest) {
                     first_err.get_or_insert(anyhow::Error::new(Why(e)).context(format!("sending to {dest}")));
                 }
             }
@@ -245,7 +285,7 @@ impl Link {
         };
         let dests = to.map(|to| alloc::vec![to]).unwrap_or_else(|| out.to.clone());
         for dest in dests {
-            out.sender.send_to(bytes, dest).map_err(Why).with_context(|| format!("sending to {dest}"))?;
+            self.send_to(out, bytes, dest).map_err(Why).with_context(|| format!("sending to {dest}"))?;
         }
         Ok(())
     }
@@ -259,7 +299,7 @@ impl Link {
             (IpAddr::V6(addr), Some(SocketAddr::V6(group))) => SocketAddr::V6(SocketAddrV6::new(addr, MDNS_PORT, 0, group.scope_id())),
             (addr, _) => SocketAddr::new(addr, MDNS_PORT),
         };
-        out.sender.send_to(bytes, dest).is_ok()
+        self.send_to(out, bytes, dest).is_ok()
     }
 
     /// Whether the host at `addr` is to be asked directly: it is over a family

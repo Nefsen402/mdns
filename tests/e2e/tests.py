@@ -846,6 +846,52 @@ class Interfaces(Case):
         la.set_router_mtu(1400)
         self.assertTrue(d.wait_log(r"ra: MTU now 1400", 5, mark), self.logs(d))
 
+    @follows_changes
+    def test_interfaces_say_their_mtu_and_what_was_sent_and_heard_on_them(self):
+        la = self.lab.link("ra", "10.9.1.1/24", "10.9.1.2/24")
+        ha = la.hearer()
+        d = self.lab.daemon(conf("[Segment]\nName=s\nInterfaces=ra\n"))
+        self.assertTrue(d.wait_log(r"ra: MTU is 1500", 2), self.logs(d))
+
+        def ra():
+            (iface,) = [i for i in d.request("interfaces")["interfaces"] if i["name"] == "ra"]
+            return iface
+
+        self.assertEqual((ra()["mtu"], ra()["max_packet"]), (1500, 1452))
+        heard = ra()["received"]["packets"]
+        dev = la.device("10.9.1.50")
+        announced = announcement("dev", "10.9.1.50", ttl=120)
+        dev.multicast(announced)
+        d.settle()
+        self.assertEqual(ra()["received"]["packets"] - heard, 1)
+        self.assertGreaterEqual(ra()["received"]["bytes"], len(announced))
+
+        # Nonsense is not acted on, so not counted: of it and what follows, one is.
+        heard = ra()["received"]["packets"]
+        dev.sock.sendto(b"not dns at all", ("224.0.0.251", 5353))
+        dev.multicast(announced)
+        d.settle()
+        self.assertEqual(ra()["received"]["packets"] - heard, 1)
+
+        # What the daemon says is counted when it goes: a question it asks, heard on the link.
+        sent, seen = ra()["sent"]["packets"], ha.count()
+        d.ctl_start("probe", "s")
+        self.assertTrue(d.advance_until(lambda: ra()["sent"]["packets"] > sent), "it asked nothing")
+        self.assertTrue(ha.wait(lambda m: True, 5, since=seen))
+
+        # Rates are over the daemon's clock, which only moves as it is told to.
+        before = ra()["age_ms"]
+        d.advance(10)
+        self.assertEqual(ra()["age_ms"] - before, 10_000)
+        out = d.ctl("interfaces")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertRegex(out.stdout, r"(?m)^ra\s+1500\s+\d+\s+\d+B\s+\d+\.\d\d/s")
+
+        mark = d.mark()
+        la.set_router_mtu(1400)
+        self.assertTrue(d.wait_log(r"ra: MTU now 1400", 5, mark), self.logs(d))
+        self.assertEqual((ra()["mtu"], ra()["max_packet"]), (1400, 1352))
+
     def test_a_daemon_with_no_interface_there_still_starts_and_stops(self):
         d = self.lab.daemon(conf("[Segment]\nName=s\nInterfaces=nothere\n"))
         self.assertTrue(d.wait_log(r"nothere: not there yet", 2), self.logs(d))

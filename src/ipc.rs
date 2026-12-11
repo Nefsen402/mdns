@@ -24,6 +24,9 @@
 //!   {"ok":true,"timers":[{"id":1,"name":"upkeep wifi","running":false,
 //!    "due_in_ms":93000,"runs":4,"last_run_ago_ms":3000,"last_took_us":210,
 //!    "pending":[{"what":"re-announce","who":"router.local","due_in_ms":93000}]}]}
+//! interfaces
+//!   {"ok":true,"interfaces":[{"name":"wifi","mtu":1500,"max_packet":1452,"age_ms":93000,
+//!    "sent":{"packets":41,"bytes":9120},"received":{"packets":530,"bytes":88430}}]}
 //! ```
 //!
 //! Errors are `{"ok":false,"error":"..."}`. `devices` lists what was
@@ -74,6 +77,14 @@
 //! addresses, for that address running out on its own), and `due_in_ms` from
 //! now (0 if it is due).
 //! 
+//!
+//! `interfaces` lists each interface once, in the order the configuration names them,
+//! with its `mtu` (`null` until the daemon has been told it), `max_packet`, the most a
+//! packet it sends may hold, and `age_ms`, how long it has been there: what is counted
+//! is over that time. `sent` is what has gone out on it, each datagram once for each
+//! group or host it was sent to. `received` is what the daemon acted on: a datagram
+//! that did not parse, or came from a host the interface does not hear, is not
+//! counted. A wiretap is for those.
 //!
 //! A device is listed once, whichever family it was heard over, with its
 //! `addresses` of both: routable ones first (IPv4, then global or ULA IPv6),
@@ -783,13 +794,14 @@ pub fn handle(groups: &[Group], watches: &Watches, request: &str) -> String {
         "devices" => devices(groups, arg),
         "probe" => probe(groups, arg),
         "timers" => timer_list(groups),
+        "interfaces" => interface_list(groups),
         #[cfg(feature = "test-clock")]
         "advance" => advance(arg),
         "watchers" => watches.json(),
         "watch" => error("watch streams events: it needs a connection of its own"),
         "" => error("empty request"),
         other => error(&format!(
-            "unknown command {other:?}; try: segments, devices <name>, probe [name], watch [--query=<type>] <name>, watchers, timers"
+            "unknown command {other:?}; try: segments, devices <name>, probe [name], watch [--query=<type>] <name>, watchers, timers, interfaces"
         )),
     }
     .to_string()
@@ -915,6 +927,32 @@ fn advance(arg: &str) -> Value {
 fn probe_arg(request: &str) -> Option<&str> {
     let (command, arg) = request.split_once(char::is_whitespace).unwrap_or((request, ""));
     command.eq_ignore_ascii_case("probe").then(|| arg.trim())
+}
+
+/// Each interface, with its MTU and what it has sent and heard: of the datagrams it acted on, and not of
+/// those that were nonsense, or from a host it does not hear.
+fn interface_list(groups: &[Group]) -> Value {
+    let ms = |d: Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
+    // One in several segments is listed once.
+    let mut links: Vec<Interface> = Vec::new();
+    for seg in groups.iter().flat_map(|g| g.segment.interfaces()) {
+        if !links.iter().any(|l| l.interface() == seg.interface()) {
+            links.push(seg);
+        }
+    }
+    let mut list = Vec::new();
+    for seg in &links {
+        let stats = seg.stats();
+        list.push(json!({
+            "name": seg.interface(),
+            "mtu": stats.mtu,
+            "max_packet": stats.max_packet,
+            "age_ms": ms(stats.age),
+            "sent": { "packets": stats.traffic.sent_packets, "bytes": stats.traffic.sent_bytes },
+            "received": { "packets": stats.traffic.received_packets, "bytes": stats.traffic.received_bytes },
+        }));
+    }
+    json!({ "ok": true, "interfaces": list })
 }
 
 fn timer_list(groups: &[Group]) -> Value {
