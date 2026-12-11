@@ -342,9 +342,11 @@ class Device:
 
     def multicast(self, data):
         self.sock.sendto(data, (GROUP, PORT))
+        self.link.sent()
 
     def unicast(self, data, to, port=PORT):
         self.sock.sendto(data, (to, port))
+        self.link.sent()
 
     def close(self):
         self.hearer.close()
@@ -368,6 +370,7 @@ class Device6:
 
     def multicast(self, data):
         self.sock.sendto(data, (GROUP6, PORT, 0, self.index))
+        self.link.sent()
 
     def close(self):
         self.sock.close()
@@ -390,6 +393,8 @@ class Daemon:
             f.write(config)
         self.avahi_socket = re.search(r"^\s*AvahiSocket\s*=\s*\S", config, re.M | re.I) is not None
         self.lines, self.lock = [], threading.Lock()
+        # How many datagrams it has acted on, and how many the devices had sent, on each link, when last it was settled.
+        self.read, self.sent = {}, dict(lab.sent)
         self.proc = subprocess.Popen(
             [*lab.net.router_argv(), binary, self.conf],
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, env=dict({k: v for k, v in os.environ.items() if k != "JOURNAL_STREAM"}, **(env or {})),
@@ -482,16 +487,35 @@ class Daemon:
         s.close()
         return json.loads(data)
 
-    def settle(self):
+    def settle(self, patience=0.5):
         """Return once the daemon has done what it was sent before: it handles
         what has come to its sockets before it answers a request, so a request
-        is a wait for it."""
-        self.request("timers")
+        is a wait for it. What a system has not yet delivered to its sockets is
+        not there to be handled (FreeBSD's epair passes a packet on after the
+        call that sent it has returned), so it is asked how many datagrams it has
+        acted on, on each link, until it has acted on as many more as the devices
+        have sent there since. Some of what they send is not acted on (that of
+        a host it does not hear, say), so it is waited for for `patience`
+        seconds and not longer."""
+        want = {link: self.read.get(link, 0) + n - self.sent.get(link, 0) for link, n in self.lab.sent.items()}
+        end = time.monotonic() + patience
+        while True:
+            reply = self.request("interfaces")
+            if not reply.get("ok"):
+                return  # a daemon that cannot say
+            got = {i["name"]: i["received"]["packets"] for i in reply["interfaces"]}
+            # A link it is not on does not hear them.
+            if all(got[link] >= n for link, n in want.items() if link in got) or time.monotonic() >= end:
+                break
+            time.sleep(0.002)
+        self.read, self.sent = got, dict(self.lab.sent)
 
     def advance(self, seconds):
         """Move the daemon's clock forward, and return once what is due by
         then is done: the daemon runs what is due after the request that moves
         the clock, and before the next. Its clock moves only by this."""
+        if self.lab.sent != self.sent:
+            self.settle()  # what was sent before the clock moves is heard before it does
         reply = self.request(f"advance {round(seconds * 1000)}")
         if not reply.get("ok"):
             raise unittest.SkipTest("the daemon has no clock to move: build it with --features test-clock")
@@ -663,6 +687,10 @@ class Link:
             except RuntimeError:
                 pass  # it is there already
 
+    def sent(self):
+        """Note that a device sent something on this link."""
+        self.lab.sent[self.name] = self.lab.sent.get(self.name, 0) + 1
+
     def add_peer_cidr(self, cidr):
         self.net.add_addr("peer", self.peer, cidr)
 
@@ -736,6 +764,8 @@ class Lab:
         self.binary, self.ctl = binary, ctl
         self.dir = tempfile.mkdtemp(prefix="mdnsd-e2e-")
         self.daemons, self.links, self.tracked = [], [], []
+        # What the devices have sent so far, on each link: a daemon is waited for until it has acted on that many.
+        self.sent = {}
         self.net = make_net()
 
     def router(self, *cmd, check=True):
