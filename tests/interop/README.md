@@ -25,6 +25,8 @@ What it checks, with each of its software on the other end:
   is found by a client that asks over IPv4.
 - **A resolver that is not mDNS** (`dig`), answered with a short TTL: addresses, instances,
   ports and texts.
+- **Small MTUs.** On a network of 576 or 1280 bytes, forty services, a text that fills a
+  packet, and what a new browser asks for are all found, and the daemon fragments nothing.
 - **Oddities.** Names of every kind (UTF-8, 63 bytes, a backslash, quotes), a text that nearly
   fills a packet, forty services of one host, a device that goes and comes back again and again,
   a text that changes forty times, and one that dies without a goodbye.

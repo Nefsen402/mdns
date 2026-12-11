@@ -386,6 +386,74 @@ class Oddities(Case):
         self.assertEqual(seen, {f"{n}._http._tcp.local." for n in names})
 
 
+class Mtu(Case):
+    """A network whose MTU is less than an Ethernet's: what the daemon says to it is kept to what fits,
+    in more packets if need be, and is not left to be fragmented, which many devices drop."""
+
+    def fragments(self):
+        """How many IPv4 packets the router has had to cut up, so far."""
+        text = self.lab.net.run("router", "cat", "/proc/net/snmp").stdout
+        ip = [line.split() for line in text.splitlines() if line.startswith("Ip:")]
+        return int(dict(zip(*ip))["FragCreates"])
+
+    def narrow(self, mtu):
+        """The network of the browser, `rb`, with an MTU of `mtu`, at both ends: before the daemon starts."""
+        publisher_host, browser_host = self.two_networks()
+        self.lab.net.set_mtu("rb", mtu)
+        browser_host.run("ip", "link", "set", browser_host.interface, "mtu", str(mtu))
+        d = self.daemon(SEGMENT)
+        self.assertTrue(d.wait_log(rf"rb: MTU is {mtu}", 5), "the daemon did not take the MTU: " + "\n".join(d.log()))
+        return d, publisher_host, browser_host
+
+    def found_all(self, mtu, names, *args):
+        d, publisher_host, browser_host = self.narrow(mtu)
+        browser = self.browse(browser_host)
+        self.publish(publisher_host, *args)
+        seen = {}
+        end = time.monotonic() + 40
+        while len(seen) < len(names) and time.monotonic() < end:
+            event = browser.wait("added", 1)
+            if event:
+                seen[event["name"]] = event
+        self.assertEqual(set(seen), {f"{n}._http._tcp.local." for n in names}, "the browser did not find all: " + " ".join(browser.output()))
+        self.assertEqual(self.fragments(), 0, "the daemon sent what had to be cut up")
+        return seen
+
+    def test_many_services_are_all_found_over_a_network_of_the_smallest_mtus(self):
+        # At 576, a packet holds 528 bytes, so forty services are in a good many packets.
+        names = [f"Service {i:02}" for i in range(40)]
+        args = [a for n in names for a in ("--service", f"_http._tcp.local.:{n}:{8000 + int(n.split()[1])}")]
+        for mtu in [576, 1280]:
+            with self.subTest(mtu=mtu):
+                self.tearDown()
+                self.setUp()
+                seen = self.found_all(mtu, names, *args)
+                for i, n in enumerate(names):
+                    self.assertEqual(seen[f"{n}._http._tcp.local."]["port"], 8000 + i)
+
+    def test_a_text_that_fills_a_packet_of_a_small_mtu_is_found_whole(self):
+        # About a thousand bytes, which fit in the 1232 that an MTU of 1280 leaves, and not in a packet of 1452.
+        pairs = [f"k{i:02}={'v' * 80}" for i in range(11)]
+        seen = self.found_all(1280, ["Big Text"], "--service", "_http._tcp.local.:Big Text:8080", *[a for p in pairs for a in ("--txt", p)])
+        self.assertEqual(seen["Big Text._http._tcp.local."]["properties"], dict(p.split("=") for p in pairs))
+
+    def test_the_daemon_asked_over_a_small_mtu_answers_in_packets_that_fit(self):
+        d, publisher_host, browser_host = self.narrow(576)
+        names = [f"Service {i:02}" for i in range(30)]
+        self.publish(publisher_host, *[a for n in names for a in ("--service", f"_http._tcp.local.:{n}:8080")])
+        self.known(d)
+        # A browser that is new asks, and is answered from what the daemon has.
+        newcomer = self.browse(browser_host)
+        seen = set()
+        end = time.monotonic() + 30
+        while len(seen) < len(names) and time.monotonic() < end:
+            event = newcomer.wait("added", 1)
+            if event:
+                seen.add(event["name"])
+        self.assertEqual(seen, {f"{n}._http._tcp.local." for n in names})
+        self.assertEqual(self.fragments(), 0, "the daemon sent what had to be cut up")
+
+
 class Churn(Case):
     """A device that comes and goes, changes again and again, or goes without a word."""
 

@@ -2,7 +2,7 @@
 
 An mDNS (Bonjour/Avahi-style) daemon for Linux/BSD routers and hosts. It implements
 reflection, service advertisement, unicast forwarding, and an Avahi-style socket
-for lookups. Full support for IPv4 and IPv6.
+for lookups. It is MTU aware and full support for IPv4 and IPv6.
 
 This daemon works by learning what devices sit on your network, and forwarding
 a model of them. It does not blindly forward mDNS traffic between networks. This
