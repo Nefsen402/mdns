@@ -550,6 +550,14 @@ impl Hub {
         core::iter::empty()
     }
 
+    /// The link of `interface`: sockets of its own, pinned to it.
+    pub fn link(&self, interface: &config::Interface) -> Result<Link> {
+        Link::open(interface)
+    }
+
+    /// Nothing is shared, so there is nothing to leave.
+    pub fn close(&self, _interface: &config::Interface) {}
+
     pub fn receive(&self, _fd: RawFd, _deliver: impl FnMut(u32, SocketAddr, Option<IpAddr>, &[u8])) {}
 }
 /// Look at each entry of the list of the interfaces' addresses, as getifaddrs
@@ -1004,6 +1012,13 @@ mod portable {
                 },
                 Family::V6 => sockopt::set_ipv6_drop_membership(socket, &GROUP_V6, index),
             };
+        }
+
+        /// Leave the group of every family `interface` is used over.
+        pub fn close(&self, interface: &config::Interface) {
+            for family in families(interface) {
+                self.leave(&interface.name, family);
+            }
         }
 
         /// Everything the socket `fd`, if it is one of these, has heard: each

@@ -520,16 +520,7 @@ impl Iface {
         }
     }
 
-    /// A socket of its own for each family, pinned to the interface.
-    #[cfg(all(target_os = "linux", not(feature = "portable-sockets")))]
-    fn open_sockets(&mut self, ifaces: &Ifaces) -> Result<()> {
-        let _ = ifaces;
-        self.use_link(Link::open(&self.settings)?);
-        Ok(())
-    }
-
-    /// The shared sockets, joined to the group on this interface.
-    #[cfg(not(all(target_os = "linux", not(feature = "portable-sockets"))))]
+    /// The sockets for this interface, as the system has them.
     fn open_sockets(&mut self, ifaces: &Ifaces) -> Result<()> {
         self.use_link(ifaces.hub.link(&self.settings)?);
         Ok(())
@@ -546,12 +537,7 @@ impl Iface {
 
     /// Let go of the sockets: the shared ones leave the group on this interface.
     fn close(self, ifaces: &Ifaces) {
-        #[cfg(not(all(target_os = "linux", not(feature = "portable-sockets"))))]
-        for family in listener::families(&self.settings) {
-            ifaces.hub.leave(self.name(), family);
-        }
-        #[cfg(all(target_os = "linux", not(feature = "portable-sockets")))]
-        let _ = ifaces;
+        ifaces.hub.close(&self.settings);
     }
 
     /// The interface's addresses are new: tell its segment the networks it is
