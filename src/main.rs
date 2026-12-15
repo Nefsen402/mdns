@@ -139,7 +139,7 @@ fn daemon(args: Vec<String>) -> Result<()> {
             .with_context(|| format!("starting segment {:?}", seg.name))?;
         notice!("segment {:?}: {}", seg.name, seg.interfaces.join(", "));
         if !seg.untrusted.is_empty() {
-            notice!("segment {:?}: {} not told about the others", seg.name, seg.untrusted.join(", "));
+            notice!("segment {:?}: {} untrusted", seg.name, seg.untrusted.join(", "));
         }
         let when = &seg.reflected_when;
         if *when != config::ReflectedWhen::default() {
