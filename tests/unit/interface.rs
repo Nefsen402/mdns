@@ -2397,6 +2397,30 @@ fn refresh_retries_after_a_gap_and_stops_once_the_device_has_answered() {
     assert!(recv(&rx).is_none());
 }
 
+/// A device that announces again before it is due to be asked is not asked at
+/// the time it would have been: what it said moved its expiry out, and the
+/// question with it.
+#[test]
+fn a_device_that_announces_before_it_is_due_to_be_asked_is_asked_later() {
+    let (seg, rx) = wired();
+    seg.handle(sa("10.0.1.7"), &announcement(120)).unwrap();
+    let t0 = Instant::now();
+    let before = Duration::from_secs(60);
+    // Most of its time has gone: it expires at 100 s, so is asked from 40 s.
+    set_expiry(&seg, "printer.local", t0 + Duration::from_secs(100));
+    assert_eq!(refresh(&seg, t0 + Duration::from_secs(30), before).unwrap(), 0, "not yet");
+
+    // It announces on its own, before that.
+    seg.handle(sa("10.0.1.7"), &announcement(120)).unwrap();
+    assert_eq!(refresh(&seg, t0 + Duration::from_secs(50), before).unwrap(), 0, "no longer asked when it was to be");
+    assert!(recv(&rx).is_none());
+    assert!(seg.next_due().is_some_and(|due| due > t0 + Duration::from_secs(200)), "its next question is a long way off");
+
+    // Its time does run out again, and then it is asked.
+    assert!(refresh(&seg, t0 + FLOOR - Duration::from_secs(30), before).unwrap() > 0);
+    assert!(asked(&recv(&rx).unwrap()).contains(&q("printer.local", rtype::A)));
+}
+
 /// A device whose last address has run out is kept, with its other records,
 /// though it cannot be reached; what asked for it is to ask again, since what
 /// is known of it would keep the question from being asked.

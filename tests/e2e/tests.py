@@ -1620,6 +1620,25 @@ class Timers(Case):
         d.advance(30)
         self.assertFalse(d.host("s", "dev.local"), "and goes when it is not heard from again")
 
+    def test_a_device_that_announces_before_it_is_due_to_be_asked_is_not_asked_when_it_was_to_be(self):
+        la = self.lab.link("ra", "10.9.1.1/24", "10.9.1.2/24")
+        d = self.lab.daemon(conf("[Interface]\nRefreshBefore=30s\nMinimumLifetime=40s\n[Segment]\nName=s\nInterfaces=ra\n"))
+        dev = la.device("10.9.1.50")
+        dev.multicast(announcement("dev", "10.9.1.50", ttl=40))
+        d.settle()
+        asked = dev.hearer.count()
+        # Left alone it would be asked at 30 seconds. At 20 it says it is there, which
+        # is another 40 seconds: it is to be asked at 50.
+        d.advance(20)
+        dev.multicast(announcement("dev", "10.9.1.50", ttl=40))
+        d.settle()
+        d.advance(11)  # past the old time, 31 seconds on
+        self.assertTrue(dev.hearer.none(asks("dev.local", A), since=asked), "not asked at the old time\n" + self.logs(d))
+        d.advance(18)  # 49
+        self.assertTrue(dev.hearer.none(asks("dev.local", A), since=asked), "not before the new\n" + self.logs(d))
+        d.advance(2)  # 51
+        self.assertTrue(dev.hearer.seen(asks("dev.local", A), asked) or dev.hearer.wait(asks("dev.local", A), 5, since=asked), "asked at the new\n" + self.logs(d))
+
     def test_where_nothing_is_active_only_the_devices_a_watch_is_for_are_asked_to_answer_again(self):
         la = self.lab.link("ra", "10.9.1.1/24", "10.9.1.2/24")
         d = self.lab.daemon(conf("[Interface]\nRefreshBefore=30s\nMinimumLifetime=40s\n[Segment]\nName=s\nInterfaces=ra\nActive=no\n"))
